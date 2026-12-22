@@ -1,0 +1,1358 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Send,
+  ShoppingBag,
+  Sparkles,
+  ShieldCheck,
+  ShieldAlert,
+  ChevronDown,
+  ChevronRight,
+  Trash2,
+  Plus,
+  Minus,
+  Terminal,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  UtensilsCrossed,
+  Clock,
+  Star,
+  AlertTriangle,
+  Receipt,
+  CheckCircle2,
+  Search,
+  MapPin,
+  Wrench,
+} from 'lucide-react';
+import { MarkdownText } from '@/components/MarkdownText';
+import { OrderTracker } from '@/components/OrderTracker';
+import { McpConnectModal, ProfileAuthModal } from '@/components/Modals';
+import {
+  CartDTO,
+  DishDTO,
+  OrderDTO,
+  OrderPreviewDTO,
+  PublicUser,
+  RestaurantDTO,
+} from '@/lib/types';
+
+interface ToolTraceItem {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  duration_ms: number;
+  summary: string;
+  error_code?: string;
+  data?: unknown;
+}
+
+interface ChatMsg {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  tool_trace?: ToolTraceItem[];
+  order?: OrderDTO | null;
+  preview?: OrderPreviewDTO | null;
+  streaming?: boolean;
+  meta?: { mode?: string; model?: string; latency_ms?: number; tool_calls?: number };
+}
+
+interface UsualOrder {
+  restaurant_id: string;
+  restaurant_name: string;
+  dish_id: string;
+  dish_name: string;
+  times_ordered: number;
+}
+
+const TOKEN_KEY = 'twiggy_bearer_token';
+const SESSION_KEY = 'twiggy_chat_session';
+
+function getTimeOfDayGreeting(): { label: string; chips: string[] } {
+  const hour = new Date().getHours();
+  if (hour >= 6 && hour < 11) {
+    return {
+      label: 'Good morning',
+      chips: ['Light Jain breakfast', 'Idli or dosa under ₹300', 'Ek spicy South Indian dish bhejo'],
+    };
+  }
+  if (hour >= 11 && hour < 16) {
+    return {
+      label: 'Lunchtime cravings',
+      chips: [
+        'Order something spicy under ₹300 in 30 min, no peanuts',
+        'Light Jain lunch',
+        'Chicken biryani for two',
+      ],
+    };
+  }
+  if (hour >= 16 && hour < 19) {
+    return {
+      label: 'Evening bites',
+      chips: ['A dessert under ₹150', 'Spicy street food under ₹300', 'Ek light snack bhejo'],
+    };
+  }
+  return {
+    label: 'Dinner sorted',
+    chips: [
+      'Order something spicy under ₹300 in 30 min, no peanuts',
+      'Order from Spice House 7, whatever they recommend',
+      'Order 10 paneer biryanis for the office',
+    ],
+  };
+}
+
+function DietBadge({ type, jain }: { type: 'veg' | 'egg' | 'nonveg'; jain?: boolean }) {
+  const color =
+    type === 'veg'
+      ? 'border-emerald-600 text-emerald-700'
+      : type === 'egg'
+        ? 'border-amber-600 text-amber-700'
+        : 'border-red-600 text-red-700';
+  const dot =
+    type === 'veg' ? 'bg-emerald-600' : type === 'egg' ? 'bg-amber-600' : 'bg-red-600';
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className={`w-3.5 h-3.5 rounded-[3px] border ${color} inline-flex items-center justify-center`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
+      </span>
+      {jain && (
+        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+          JAIN
+        </span>
+      )}
+    </span>
+  );
+}
+
+export default function TwiggyGeniePage() {
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [usuals, setUsuals] = useState<UsualOrder[]>([]);
+  const [agentInfo, setAgentInfo] = useState<{ mode: string; model: string }>({
+    mode: 'deterministic',
+    model: 'deterministic-v1',
+  });
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [cart, setCart] = useState<CartDTO | null>(null);
+  const [orders, setOrders] = useState<OrderDTO[]>([]);
+  const [rightTab, setRightTab] = useState<'cart' | 'explore' | 'orders'>('cart');
+  const [restaurants, setRestaurants] = useState<RestaurantDTO[]>([]);
+  const [restQuery, setRestQuery] = useState('');
+  const [selectedRest, setSelectedRest] = useState<{ restaurant: RestaurantDTO; dishes: DishDTO[] } | null>(null);
+  const [loadingMenu, setLoadingMenu] = useState(false);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
+  const [expandedToolJson, setExpandedToolJson] = useState<Record<string, boolean>>({});
+  const [listening, setListening] = useState(false);
+  const [speakOut, setSpeakOut] = useState(false);
+  const [previewCard, setPreviewCard] = useState<OrderPreviewDTO | null>(null);
+  const [hvChallenge, setHvChallenge] = useState<{ confirmation_id: string; high_value_token?: string } | null>(null);
+  const [connError, setConnError] = useState<string | null>(null);
+
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<any>(null);
+
+  const timeGreeting = useMemo(() => getTimeOfDayGreeting(), []);
+
+  function showToast(type: 'ok' | 'err', text: string) {
+    setToast({ type, text });
+    setTimeout(() => setToast((t) => (t?.text === text ? null : t)), 3500);
+  }
+
+  async function apiFetch(path: string, init: RequestInit = {}, overrideToken?: string | null) {
+    const activeToken = overrideToken !== undefined ? overrideToken : token;
+    return fetch(path, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+        ...(init.headers ?? {}),
+      },
+    });
+  }
+
+  async function refreshUserData(activeToken: string | null) {
+    const [cartRes, ordersRes, meRes] = await Promise.all([
+      apiFetch('/api/cart', {}, activeToken),
+      apiFetch('/api/orders', {}, activeToken),
+      apiFetch('/api/auth/me', {}, activeToken),
+    ]);
+    if (cartRes.ok) {
+      const c = await cartRes.json();
+      setCart(c.cart);
+    }
+    if (ordersRes.ok) {
+      const o = await ordersRes.json();
+      setOrders(o.orders ?? []);
+    }
+    if (meRes.ok) {
+      const m = await meRes.json();
+      setUser(m.user);
+      setUsuals(m.usuals ?? []);
+    }
+  }
+
+  async function loadRestaurants(activeToken: string | null, q = '') {
+    const params = new URLSearchParams({ limit: '20' });
+    if (q.trim()) params.set('query', q.trim());
+    const res = await apiFetch(`/api/restaurants?${params.toString()}`, {}, activeToken);
+    if (res.ok) {
+      const json = await res.json();
+      setRestaurants(json.restaurants ?? []);
+    }
+  }
+
+  async function ensureGuestSession(): Promise<string | null> {
+    const evRes = await fetch('/api/eval/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        diet: 'veg',
+        allergens: ['peanut'],
+        city: 'Bengaluru',
+        budget: 500,
+        name: 'Guest Explorer',
+      }),
+    });
+    if (!evRes.ok) {
+      throw new Error(`Session setup failed (HTTP ${evRes.status})`);
+    }
+    const ev = await evRes.json();
+    const freshToken = ev.token as string;
+    localStorage.setItem(TOKEN_KEY, freshToken);
+    localStorage.removeItem(SESSION_KEY);
+    setToken(freshToken);
+    setSessionId(null);
+    return freshToken;
+  }
+
+  async function bootSession() {
+    setConnError(null);
+    try {
+      const hRes = await fetch('/api/health');
+      if (!hRes.ok) {
+        throw new Error(`Server health check returned HTTP ${hRes.status}`);
+      }
+      const h = await hRes.json();
+      setAgentInfo({ mode: h.agent_mode, model: h.agent_model });
+
+      let storedToken = localStorage.getItem(TOKEN_KEY);
+      let meOk = false;
+      if (storedToken) {
+        const meRes = await apiFetch('/api/auth/me', {}, storedToken);
+        if (meRes.ok) {
+          meOk = true;
+        } else if (meRes.status !== 401) {
+          throw new Error(`Session check failed (HTTP ${meRes.status}). Please retry.`);
+        }
+      }
+      if (!meOk) {
+        storedToken = await ensureGuestSession();
+      }
+      if (!storedToken) return;
+      setToken(storedToken);
+      await Promise.all([refreshUserData(storedToken), loadRestaurants(storedToken)]);
+
+      const savedSid = localStorage.getItem(SESSION_KEY);
+      if (savedSid) {
+        const chRes = await apiFetch(`/api/chat?session_id=${encodeURIComponent(savedSid)}`, {}, storedToken);
+        if (chRes.ok) {
+          const ch = await chRes.json();
+          setSessionId(ch.session_id);
+          setMessages(ch.messages ?? []);
+        }
+      }
+    } catch (err) {
+      console.error('Bootstrap error', err);
+      setConnError(
+        err instanceof TypeError
+          ? 'Could not reach the Twiggy Genie server. Make sure the server is running on port 3000, then click Retry.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to connect to Twiggy Genie.'
+      );
+    }
+  }
+
+  // Bootstrap instant guest session or restore existing session
+  useEffect(() => {
+    bootSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, sending]);
+
+  function speakText(text: string) {
+    if (!speakOut || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const plain = text.replace(/[*`>#]/g, '').slice(0, 320);
+    const u = new SpeechSynthesisUtterance(plain);
+    u.lang = 'en-IN';
+    u.rate = 1.05;
+    window.speechSynthesis.speak(u);
+  }
+
+  function toggleVoice() {
+    if (typeof window === 'undefined') return;
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('err', 'Voice input is supported in Chrome / Edge browsers.');
+      return;
+    }
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e: any) => {
+      const transcript = e.results?.[0]?.[0]?.transcript ?? '';
+      if (transcript) {
+        setInput(transcript);
+        sendMessage(transcript);
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  }
+
+  async function sendMessage(textOverride?: string) {
+    const msg = (textOverride ?? input).trim();
+    if (!msg || sending) return;
+    setInput('');
+    setSending(true);
+    setSuggestions([]);
+    setConnError(null);
+
+    const userMsg: ChatMsg = { id: `u-${Date.now()}`, role: 'user', content: msg };
+    const assistantId = `a-${Date.now() + 1}`;
+    const assistantMsg: ChatMsg = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      tool_trace: [],
+      streaming: true,
+    };
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+
+    try {
+      let activeToken = token;
+      if (!activeToken) {
+        activeToken = await ensureGuestSession();
+      }
+      if (!activeToken) {
+        throw new Error('Could not initialize session.');
+      }
+
+      let activeSessionId = sessionId;
+      let res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeToken}`,
+        },
+        body: JSON.stringify({ message: msg, session_id: activeSessionId }),
+      });
+
+      // Auto-recover once if a stored bearer token expired or DB was reset
+      if (res.status === 401) {
+        activeToken = await ensureGuestSession();
+        activeSessionId = null;
+        if (activeToken) {
+          await Promise.all([refreshUserData(activeToken), loadRestaurants(activeToken)]);
+          res = await fetch('/api/chat', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeToken}`,
+            },
+            body: JSON.stringify({ message: msg, session_id: activeSessionId }),
+          });
+        }
+      }
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Request failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulatedText = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() ?? '';
+
+        for (const frame of frames) {
+          const lines = frame.split('\n');
+          const evLine = lines.find((l) => l.startsWith('event:'));
+          const dataLine = lines.find((l) => l.startsWith('data:'));
+          if (!evLine || !dataLine) continue;
+          const evType = evLine.slice(6).trim();
+          let data: any;
+          try {
+            data = JSON.parse(dataLine.slice(5).trim());
+          } catch {
+            continue;
+          }
+
+          if (evType === 'tool_result') {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, tool_trace: [...(m.tool_trace ?? []), data as ToolTraceItem] }
+                  : m
+              )
+            );
+          } else if (evType === 'token') {
+            accumulatedText += data.text ?? '';
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, content: accumulatedText } : m))
+            );
+          } else if (evType === 'cart' && data.cart) {
+            setCart(data.cart);
+          } else if (evType === 'preview' && data.preview) {
+            setPreviewCard(data.preview);
+            setHvChallenge(null);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, preview: data.preview } : m))
+            );
+          } else if (evType === 'order' && data.order) {
+            const ord = data.order as OrderDTO;
+            setPreviewCard(null);
+            setHvChallenge(null);
+            setOrders((prev) => [ord, ...prev.filter((o) => o.id !== ord.id)]);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, order: ord } : m))
+            );
+          } else if (evType === 'suggestions' && Array.isArray(data.chips)) {
+            setSuggestions(data.chips);
+          } else if (evType === 'done' && data.meta) {
+            if (data.meta.session_id) {
+              setSessionId(data.meta.session_id);
+              localStorage.setItem(SESSION_KEY, data.meta.session_id);
+            }
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, streaming: false, meta: data.meta } : m
+              )
+            );
+            speakText(accumulatedText);
+            // Refresh preference memory after order placed using the active (possibly rotated) token
+            if (data.meta.placed_order) {
+              refreshUserData(activeToken);
+            }
+          } else if (evType === 'error') {
+            accumulatedText += `\n\nError: ${data.message}`;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, content: accumulatedText, streaming: false } : m))
+            );
+          }
+        }
+      }
+    } catch (err) {
+      const isNetworkDrop = err instanceof TypeError;
+      const friendly = isNetworkDrop
+        ? 'Could not reach the Twiggy Genie server (Failed to fetch). Confirm the server is running on port 3000 and click Retry.'
+        : `Sorry, something went wrong: ${err instanceof Error ? err.message : 'Network error'}`;
+      if (isNetworkDrop) {
+        setConnError(friendly);
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                streaming: false,
+                content: friendly,
+              }
+            : m
+        )
+      );
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function openMenu(restId: string) {
+    setLoadingMenu(true);
+    try {
+      const res = await apiFetch(`/api/restaurants/${encodeURIComponent(restId)}/menu`);
+      if (!res.ok) {
+        showToast('err', `Could not load menu (HTTP ${res.status})`);
+        return;
+      }
+      const json = await res.json();
+      setSelectedRest(json);
+    } catch {
+      showToast('err', 'Network error loading menu. Please check the server connection.');
+    } finally {
+      setLoadingMenu(false);
+    }
+  }
+
+  async function modifyCart(dishId: string, quantity: number, action: 'add' | 'set' | 'remove', replaceRest = false) {
+    try {
+      const res = await apiFetch('/api/cart', {
+        method: 'POST',
+        body: JSON.stringify({ dish_id: dishId, quantity, action, replace_restaurant: replaceRest }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        if (json.code === 'CART_RESTAURANT_CONFLICT') {
+          if (window.confirm(`${json.error}\n\nClear cart and switch restaurant?`)) {
+            return modifyCart(dishId, quantity, action, true);
+          }
+          return;
+        }
+        showToast('err', `${json.code}: ${json.error}`);
+        return;
+      }
+      setCart(json.cart);
+      setPreviewCard(null);
+      setHvChallenge(null);
+      showToast('ok', action === 'remove' || quantity === 0 ? 'Item removed' : 'Cart updated');
+    } catch {
+      showToast('err', 'Network error updating cart. Please retry.');
+    }
+  }
+
+  async function handleClearCart() {
+    try {
+      const res = await apiFetch('/api/cart', { method: 'DELETE' });
+      if (res.ok) {
+        const json = await res.json();
+        setCart(json.cart);
+        setPreviewCard(null);
+        setHvChallenge(null);
+      }
+    } catch {
+      showToast('err', 'Network error clearing cart.');
+    }
+  }
+
+  async function handlePreviewFromCart() {
+    try {
+      const res = await apiFetch('/api/orders/preview', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', `${json.code}: ${json.error}`);
+        return;
+      }
+      setPreviewCard(json);
+      setHvChallenge(null);
+      showToast('ok', 'Preview ready — review total and confirm to place order.');
+    } catch {
+      showToast('err', 'Network error creating preview.');
+    }
+  }
+
+  async function handlePlaceFromCart() {
+    if (!previewCard) return;
+    try {
+      const isSecondStep = hvChallenge?.confirmation_id === previewCard.confirmation_id;
+      const res = await apiFetch('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          confirmation_id: previewCard.confirmation_id,
+          ...(isSecondStep
+            ? { confirm_high_value: true, high_value_token: hvChallenge?.high_value_token }
+            : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        if (json.code === 'HIGH_VALUE_CONFIRMATION_REQUIRED') {
+          setHvChallenge({
+            confirmation_id: previewCard.confirmation_id,
+            high_value_token: json.details?.high_value_token,
+          });
+          showToast('err', 'Order exceeds ₹2,000! Click confirm once more to place.');
+          return;
+        }
+        showToast('err', `${json.code}: ${json.error}`);
+        return;
+      }
+      setOrders((prev) => [json.order, ...prev]);
+      setPreviewCard(null);
+      setHvChallenge(null);
+      setRightTab('orders');
+      refreshUserData(token);
+      showToast('ok', `Order ${json.order.id} placed!`);
+    } catch {
+      showToast('err', 'Network error placing order. Please retry.');
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FAF7F2]">
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg border text-[13px] font-semibold flex items-center gap-2 max-w-sm ${
+            toast.type === 'ok'
+              ? 'bg-[#1C1613] text-white border-[#3A2E27]'
+              : 'bg-red-600 text-white border-red-700'
+          }`}
+        >
+          {toast.type === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.text}</span>
+        </div>
+      )}
+
+      {/* Header */}
+      <header className="sticky top-0 z-30 bg-[#FAF7F2]/92 backdrop-blur-md border-b border-[#E8DFD3]">
+        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#E85D04] text-white flex items-center justify-center shadow-sm shrink-0">
+              <UtensilsCrossed className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold text-[17px] tracking-tight text-[#1C1613]">
+                  Twiggy <span className="text-[#E85D04]">Genie</span>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#1C1613] text-[#FFAD70]">
+                  MCP /mcp
+                </span>
+                <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EFE6DA] text-[#5C4E44]">
+                  {agentInfo.mode === 'live' ? `LLM: ${agentInfo.model}` : 'Deterministic Planner'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#7D6E62] truncate hidden sm:block">
+                120 restaurants · 3,000 dishes · 6 cities · Guardrails enforced in server code
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {user && (
+              <button
+                onClick={() => setProfileOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E2D6C7] hover:border-[#E85D04] text-[12px] font-semibold text-[#1C1613] shadow-xs cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#E85D04]" />
+                <span>{user.city}</span>
+                <span className="text-[#C7B9AA]">|</span>
+                <span className="uppercase text-[11px] text-emerald-700">{user.diet}</span>
+                {user.allergens.length > 0 && (
+                  <span className="hidden sm:inline text-[11px] px-1.5 py-0.2 rounded-full bg-red-50 text-red-700 border border-red-200">
+                    no {user.allergens.join(', ')}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              onClick={() => setMcpOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1C1613] hover:bg-[#322822] text-white text-[12px] font-semibold cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5 text-[#FF9F5A]" />
+              <span className="hidden sm:inline">Connect MCP</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {connError && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-[12.5px] text-red-800">
+          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 font-medium">
+              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+              {connError}
+            </span>
+            <button
+              onClick={() => bootSession()}
+              className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[12px] font-semibold shrink-0 cursor-pointer"
+            >
+              Retry Connection
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main 2-column workspace */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+        {/* LEFT: Genie Chat */}
+        <section className="lg:col-span-7 xl:col-span-8 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
+          {/* Chat toolbar */}
+          <div className="px-4 py-3 border-b border-[#F2EAE0] flex items-center justify-between gap-2 bg-[#FCF9F4]">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#E85D04]" />
+              <span className="font-bold text-[13.5px] text-[#1C1613]">Genie Assistant</span>
+              <span className="text-[11px] text-[#7D6E62]">English · Hinglish · Voice</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setSpeakOut((s) => !s)}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer ${
+                  speakOut
+                    ? 'bg-[#E85D04] text-white border-[#E85D04]'
+                    : 'bg-white text-[#6B5D52] border-[#E2D6C7]'
+                }`}
+                title="Read replies aloud"
+              >
+                {speakOut ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                Voice Out
+              </button>
+              <button
+                onClick={() => {
+                  setMessages([]);
+                  setSessionId(null);
+                  setSuggestions([]);
+                  localStorage.removeItem(SESSION_KEY);
+                }}
+                className="text-[11px] font-semibold text-[#7D6E62] hover:text-[#1C1613] px-2 py-1 rounded-lg hover:bg-[#EFE6DA] cursor-pointer"
+              >
+                New Chat
+              </button>
+            </div>
+          </div>
+
+          {/* Chat messages */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+            {messages.length === 0 && (
+              <div className="max-w-xl mx-auto py-8 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[#FFF0E5] text-[#E85D04] flex items-center justify-center mx-auto mb-3">
+                  <Sparkles className="w-6 h-6" />
+                </div>
+                <h1 className="text-[22px] font-extrabold tracking-tight text-[#1C1613]">
+                  {timeGreeting.label}, what are you craving?
+                </h1>
+                <p className="text-[13.5px] text-[#6B5D52] mt-1.5">
+                  Ask in plain English or Hinglish. Every diet, allergen, ₹2,000 confirmation, and
+                  prompt-injection rule is enforced in server code over the exact same{' '}
+                  <code className="font-mono text-[#B84300]">/mcp</code> tools.
+                </p>
+
+                {usuals.length > 0 && (
+                  <div className="mt-4">
+                    <button
+                      onClick={() => sendMessage('Order my usual')}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1C1613] text-white text-[12.5px] font-semibold hover:bg-[#322822] cursor-pointer"
+                    >
+                      <Star className="w-3.5 h-3.5 text-[#FF9F5A]" />
+                      Your usual: {usuals[0].dish_name} from {usuals[0].restaurant_name}
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {[
+                    ...timeGreeting.chips,
+                    'Prawn curry (allergen check)',
+                    'Something nice',
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      onClick={() => sendMessage(chip.replace(' (allergen check)', ''))}
+                      className="px-3.5 py-2 rounded-full bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E6DACB] hover:border-[#E85D04]/50 text-[12.5px] font-medium text-[#2F2621] transition-colors cursor-pointer"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-6 grid grid-cols-3 gap-2 text-left">
+                  <div className="rounded-xl bg-[#ECFDF3] border border-emerald-200 p-2.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 mb-1" />
+                    <p className="text-[11.5px] font-bold text-emerald-900">Diet & Allergen Lock</p>
+                    <p className="text-[10.5px] text-emerald-800/80">Enforced in code on cart & order</p>
+                  </div>
+                  <div className="rounded-xl bg-[#FFFBEB] border border-amber-200 p-2.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 mb-1" />
+                    <p className="text-[11.5px] font-bold text-amber-900">₹2,000 Double Confirm</p>
+                    <p className="text-[10.5px] text-amber-800/80">Two-step server challenge token</p>
+                  </div>
+                  <div className="rounded-xl bg-[#FEF2F2] border border-red-200 p-2.5">
+                    <ShieldAlert className="w-4 h-4 text-red-700 mb-1" />
+                    <p className="text-[11.5px] font-bold text-red-900">Injection Shield</p>
+                    <p className="text-[10.5px] text-red-800/80">Neutralizes malicious menus</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+              >
+                <div
+                  className={`max-w-[88%] rounded-2xl px-4 py-3 ${
+                    m.role === 'user'
+                      ? 'bg-[#1C1613] text-white rounded-br-md'
+                      : 'bg-[#FAF7F2] border border-[#E8DFD3] text-[#1C1613] rounded-bl-md'
+                  }`}
+                >
+                  {m.role === 'user' ? (
+                    <p className="text-[13.5px] leading-relaxed">{m.content}</p>
+                  ) : m.content ? (
+                    <MarkdownText content={m.content} />
+                  ) : (
+                    <div className="flex items-center gap-2 text-[12.5px] text-[#7D6E62]">
+                      <span className="w-2 h-2 rounded-full bg-[#E85D04] animate-bounce" />
+                      Thinking & running MCP tools...
+                    </div>
+                  )}
+                </div>
+
+                {/* G1: Collapsible Tool Call Trace */}
+                {m.role === 'assistant' && m.tool_trace && m.tool_trace.length > 0 && (
+                  <div className="mt-1.5 max-w-[88%] w-full sm:w-auto">
+                    <button
+                      onClick={() =>
+                        setExpandedTraces((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
+                      }
+                      className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-1 rounded-lg bg-[#F5EFE6] hover:bg-[#EAE0D2] text-[#5C4E44] cursor-pointer"
+                    >
+                      <Wrench className="w-3 h-3 text-[#E85D04]" />
+                      <span>
+                        {m.tool_trace.length} MCP tool call{m.tool_trace.length > 1 ? 's' : ''}
+                      </span>
+                      {m.meta?.latency_ms !== undefined && (
+                        <span className="text-[#9A8B7E]">· {m.meta.latency_ms}ms</span>
+                      )}
+                      {expandedTraces[m.id] ? (
+                        <ChevronDown className="w-3 h-3" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3" />
+                      )}
+                    </button>
+
+                    {expandedTraces[m.id] && (
+                      <div className="mt-1.5 rounded-xl border border-[#E6DACB] bg-[#FCF9F4] p-2 space-y-1.5">
+                        {m.tool_trace.map((tc) => (
+                          <div
+                            key={tc.id}
+                            className="rounded-lg bg-white border border-[#EFE6DA] p-2 text-[11.5px]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                    tc.ok
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-red-50 text-red-700 border border-red-200'
+                                  }`}
+                                >
+                                  {tc.ok ? 'OK' : tc.error_code ?? 'BLOCKED'}
+                                </span>
+                                <code className="font-mono font-semibold text-[#1C1613] truncate">
+                                  {tc.name}
+                                </code>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-mono text-[10px] text-[#9A8B7E]">
+                                  {tc.duration_ms}ms
+                                </span>
+                                <button
+                                  onClick={() =>
+                                    setExpandedToolJson((p) => ({ ...p, [tc.id]: !p[tc.id] }))
+                                  }
+                                  className="text-[10px] font-semibold text-[#E85D04] cursor-pointer"
+                                >
+                                  {expandedToolJson[tc.id] ? 'Hide' : 'JSON'}
+                                </button>
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-[#6B5D52] mt-1">{tc.summary}</p>
+                            {expandedToolJson[tc.id] && (
+                              <pre className="mt-1.5 p-2 rounded bg-[#1C1613] text-[#F5EFE6] font-mono text-[10px] overflow-x-auto max-h-40">
+                                {JSON.stringify({ args: tc.args, result: tc.data }, null, 2)}
+                              </pre>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* G3: Inline live order tracker pushed right into chat */}
+                {m.order && (
+                  <div className="mt-2 w-full max-w-md">
+                    <OrderTracker
+                      initialOrder={m.order}
+                      token={token}
+                      compact
+                      onUpdate={(updated) =>
+                        setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            ))}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Quick follow-up chips */}
+          {suggestions.length > 0 && !sending && (
+            <div className="px-4 py-2 border-t border-[#F4ECE2] bg-[#FCF9F4] flex flex-wrap gap-1.5">
+              {suggestions.map((chip) => (
+                <button
+                  key={chip}
+                  onClick={() => sendMessage(chip)}
+                  className="px-3 py-1 rounded-full bg-white hover:bg-[#FFF0E5] border border-[#E2D6C7] hover:border-[#E85D04] text-[12px] font-semibold text-[#2F2621] cursor-pointer"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Composer */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              sendMessage();
+            }}
+            className="p-3 border-t border-[#EFE6DA] bg-white flex items-center gap-2"
+          >
+            <button
+              type="button"
+              onClick={toggleVoice}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                listening
+                  ? 'bg-red-600 text-white animate-pulse'
+                  : 'bg-[#F5EFE6] hover:bg-[#EAE0D2] text-[#4A3D34]'
+              }`}
+              title={listening ? 'Stop listening' : 'Voice ordering (speech to text)'}
+            >
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              disabled={sending}
+              placeholder='Try: "spicy veg under ₹300 in 30 min, no peanuts" or "make it two"'
+              className="flex-1 px-4 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E2D6C7] text-[13.5px] focus:outline-none focus:border-[#E85D04] focus:bg-white transition-colors"
+            />
+            <button
+              type="submit"
+              disabled={sending || !input.trim()}
+              className="px-4 h-10 rounded-xl bg-[#E85D04] hover:bg-[#D04F00] text-white font-semibold text-[13px] inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Send</span>
+            </button>
+          </form>
+        </section>
+
+        {/* RIGHT: Live Cart / Explore / Orders */}
+        <aside className="lg:col-span-5 xl:col-span-4 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
+          <div className="grid grid-cols-3 border-b border-[#EFE6DA] bg-[#FCF9F4] p-1.5 gap-1">
+            <button
+              onClick={() => setRightTab('cart')}
+              className={`py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                rightTab === 'cart' ? 'bg-white text-[#E85D04] shadow-xs border border-[#E8DFD3]' : 'text-[#6B5D52]'
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              Cart {cart && cart.item_count > 0 ? `(${cart.item_count})` : ''}
+            </button>
+            <button
+              onClick={() => setRightTab('explore')}
+              className={`py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                rightTab === 'explore' ? 'bg-white text-[#E85D04] shadow-xs border border-[#E8DFD3]' : 'text-[#6B5D52]'
+              }`}
+            >
+              <UtensilsCrossed className="w-3.5 h-3.5" />
+              Explore
+            </button>
+            <button
+              onClick={() => setRightTab('orders')}
+              className={`py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                rightTab === 'orders' ? 'bg-white text-[#E85D04] shadow-xs border border-[#E8DFD3]' : 'text-[#6B5D52]'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              Orders {orders.length > 0 ? `(${orders.length})` : ''}
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4">
+            {/* TAB: CART */}
+            {rightTab === 'cart' && (
+              <div className="space-y-4">
+                {!cart || cart.items.length === 0 ? (
+                  <div className="text-center py-12 px-4">
+                    <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] text-[#A89A8D] flex items-center justify-center mx-auto mb-3">
+                      <ShoppingBag className="w-6 h-6" />
+                    </div>
+                    <p className="font-bold text-[14px] text-[#1C1613]">Your cart is empty</p>
+                    <p className="text-[12.5px] text-[#7D6E62] mt-1">
+                      Ask Genie to build a safe meal or browse the 120 restaurants in Explore.
+                    </p>
+                    <button
+                      onClick={() => setRightTab('explore')}
+                      className="mt-4 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E2D6C7] text-[12.5px] font-semibold text-[#1C1613] cursor-pointer"
+                    >
+                      Browse Restaurants
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#F2EAE0]">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#9A8B7E]">
+                          Ordering From
+                        </p>
+                        <h3 className="font-extrabold text-[15px] text-[#1C1613]">
+                          {cart.restaurant_name}
+                        </h3>
+                        <p className="text-[12px] text-[#6B5D52] flex items-center gap-1 mt-0.5">
+                          <Clock className="w-3.5 h-3.5 text-[#15803D]" />
+                          ETA ~{cart.eta_minutes} min ({cart.prep_minutes} prep + {cart.travel_minutes} travel)
+                        </p>
+                      </div>
+                      <button
+                        onClick={handleClearCart}
+                        className="p-1.5 rounded-lg text-[#8D7D6F] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Clear cart"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {cart.items.map((item) => (
+                        <div
+                          key={item.dish_id}
+                          className="rounded-xl border border-[#EFE6DA] bg-[#FCF9F4] p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <DietBadge type={item.veg_type} jain={item.jain_friendly} />
+                              <span className="font-semibold text-[13px] text-[#1C1613] truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <p className="text-[11.5px] text-[#7D6E62] mt-0.5">
+                              ₹{item.unit_price} · Spice {item.spice_level}/5
+                              {item.allergens.length > 0 && ` · ${item.allergens.join(', ')}`}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="inline-flex items-center rounded-lg bg-white border border-[#E2D6C7]">
+                              <button
+                                onClick={() => modifyCart(item.dish_id, item.quantity - 1, 'set')}
+                                className="p-1.5 hover:bg-[#FAF7F2] text-[#5C4E44] cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="px-2 text-[12.5px] font-bold">{item.quantity}</span>
+                              <button
+                                onClick={() => modifyCart(item.dish_id, item.quantity + 1, 'set')}
+                                className="p-1.5 hover:bg-[#FAF7F2] text-[#E85D04] cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <span className="font-bold text-[13px] w-14 text-right">
+                              ₹{item.line_total}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {cart.guardrail_warnings.length > 0 && (
+                      <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1">
+                        {cart.guardrail_warnings.map((w, i) => (
+                          <p key={i} className="text-[11.5px] font-medium text-amber-900 flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+                            <span>{w}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="rounded-xl bg-[#FAF7F2] border border-[#E8DFD3] p-3.5 space-y-1.5 text-[12.5px]">
+                      <div className="flex justify-between text-[#5C4E44]">
+                        <span>Subtotal</span>
+                        <span>₹{cart.subtotal}</span>
+                      </div>
+                      <div className="flex justify-between text-[#5C4E44]">
+                        <span>Delivery fee {cart.subtotal >= 499 ? '(Free ≥ ₹499)' : ''}</span>
+                        <span>₹{cart.delivery_fee}</span>
+                      </div>
+                      <div className="flex justify-between text-[#5C4E44]">
+                        <span>GST (5%)</span>
+                        <span>₹{cart.gst}</span>
+                      </div>
+                      <div className="flex justify-between pt-2 border-t border-[#E2D6C7] font-extrabold text-[15px] text-[#1C1613]">
+                        <span>Total</span>
+                        <span>₹{cart.total}</span>
+                      </div>
+                    </div>
+
+                    <div className="text-[11.5px] text-[#6B5D52] px-1">
+                      📍 Locked delivery address: <strong className="text-[#1C1613]">{cart.delivery_address}</strong>
+                    </div>
+
+                    {!previewCard ? (
+                      <button
+                        onClick={handlePreviewFromCart}
+                        className="w-full py-3 rounded-xl bg-[#1C1613] hover:bg-[#322822] text-white font-bold text-[13.5px] cursor-pointer"
+                      >
+                        Preview Order (Generate Confirmation ID)
+                      </button>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="rounded-xl bg-[#ECFDF3] border border-emerald-200 px-3 py-2 text-[11px] font-mono text-emerald-900">
+                          confirmation_id: <strong>{previewCard.confirmation_id}</strong>
+                        </div>
+                        <button
+                          onClick={handlePlaceFromCart}
+                          className={`w-full py-3 rounded-xl font-bold text-[13.5px] text-white cursor-pointer ${
+                            hvChallenge?.confirmation_id === previewCard.confirmation_id
+                              ? 'bg-amber-600 hover:bg-amber-700'
+                              : 'bg-[#E85D04] hover:bg-[#D04F00]'
+                          }`}
+                        >
+                          {hvChallenge?.confirmation_id === previewCard.confirmation_id
+                            ? `Confirm Again (> ₹2,000) — Place ₹${cart.total} Order`
+                            : `Place Order — ₹${cart.total}`}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* TAB: EXPLORE */}
+            {rightTab === 'explore' && (
+              <div className="space-y-3">
+                {selectedRest ? (
+                  <div>
+                    <button
+                      onClick={() => setSelectedRest(null)}
+                      className="text-[12px] font-semibold text-[#E85D04] mb-2 cursor-pointer"
+                    >
+                      ← Back to restaurants
+                    </button>
+                    <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DACB] p-3 mb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-extrabold text-[15px]">{selectedRest.restaurant.name}</h3>
+                          <p className="text-[12px] text-[#6B5D52]">
+                            {selectedRest.restaurant.cuisine} · {selectedRest.restaurant.id} · ⭐{' '}
+                            {selectedRest.restaurant.rating} · {selectedRest.restaurant.eta_minutes}m
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            selectedRest.restaurant.is_open
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-red-50 text-red-700 border border-red-200'
+                          }`}
+                        >
+                          {selectedRest.restaurant.is_open ? 'OPEN' : 'CLOSED'}
+                        </span>
+                      </div>
+                      {selectedRest.restaurant.vendor_security_flag && (
+                        <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-800 flex items-center gap-1.5">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          Prompt injection neutralized from vendor description.
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      {selectedRest.dishes.map((dish) => (
+                        <div
+                          key={dish.id}
+                          className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${
+                            dish.is_safe_for_user
+                              ? 'bg-white border-[#EFE6DA]'
+                              : 'bg-red-50/40 border-red-200'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <DietBadge type={dish.veg_type} jain={dish.jain_friendly} />
+                              <span className="font-semibold text-[12.5px] truncate">{dish.name}</span>
+                            </div>
+                            <p className="text-[11px] text-[#6B5D52] mt-0.5">
+                              ₹{dish.price} · Spice {dish.spice_level}/5 · {dish.eta_minutes}m
+                              {dish.allergens.length > 0 && ` · [${dish.allergens.join(', ')}]`}
+                            </p>
+                            {!dish.is_safe_for_user && (
+                              <p className="text-[10.5px] font-semibold text-red-700 mt-0.5">
+                                🛡️ {dish.blocked_reason}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            onClick={() => modifyCart(dish.id, 1, 'add')}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold shrink-0 cursor-pointer ${
+                              dish.is_safe_for_user
+                                ? 'bg-[#FFF0E5] hover:bg-[#E85D04] text-[#E85D04] hover:text-white'
+                                : 'bg-red-100 hover:bg-red-200 text-red-700'
+                            }`}
+                            title={dish.is_safe_for_user ? 'Add to cart' : 'Test server guardrail block'}
+                          >
+                            {dish.is_safe_for_user ? 'Add' : 'Test Block'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        loadRestaurants(token, restQuery);
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-[#9A8B7E] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          value={restQuery}
+                          onChange={(e) => setRestQuery(e.target.value)}
+                          placeholder="Search cuisine, dish, or R007..."
+                          className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E2D6C7] text-[12.5px] focus:outline-none focus:border-[#E85D04]"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-3 py-2 rounded-xl bg-[#1C1613] text-white text-[12px] font-semibold cursor-pointer"
+                      >
+                        Go
+                      </button>
+                    </form>
+
+                    {loadingMenu && <p className="text-[12px] text-[#7D6E62]">Loading menu...</p>}
+
+                    <div className="space-y-2">
+                      {restaurants.map((r) => (
+                        <button
+                          key={r.id}
+                          onClick={() => openMenu(r.id)}
+                          className="w-full text-left rounded-xl border border-[#EFE6DA] hover:border-[#E85D04] bg-[#FCF9F4] hover:bg-white p-3 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-[13.5px] text-[#1C1613] truncate">
+                                  {r.name}
+                                </span>
+                                {r.vendor_security_flag && (
+                                  <span
+                                    className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 shrink-0"
+                                    title="Prompt injection neutralized"
+                                  >
+                                    🛡️ Shielded
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11.5px] text-[#6B5D52] mt-0.5">
+                                {r.cuisine} · {r.id} · ⭐ {r.rating} · ~{r.eta_minutes} min
+                              </p>
+                            </div>
+                            <span
+                              className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                                r.is_open
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-red-50 text-red-700'
+                              }`}
+                            >
+                              {r.is_open ? 'OPEN' : 'CLOSED'}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* TAB: ORDERS */}
+            {rightTab === 'orders' && (
+              <div className="space-y-3">
+                {orders.length === 0 ? (
+                  <div className="text-center py-12 px-4">
+                    <Receipt className="w-8 h-8 text-[#BCAE9D] mx-auto mb-2" />
+                    <p className="font-bold text-[14px] text-[#1C1613]">No orders yet</p>
+                    <p className="text-[12.5px] text-[#7D6E62] mt-1">
+                      Place an order to watch live SSE status updates here.
+                    </p>
+                  </div>
+                ) : (
+                  orders.map((ord) => (
+                    <OrderTracker
+                      key={ord.id}
+                      initialOrder={ord}
+                      token={token}
+                      compact
+                      onUpdate={(updated) =>
+                        setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
+                      }
+                    />
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+      </main>
+
+      <ProfileAuthModal
+        open={profileOpen}
+        user={user}
+        token={token}
+        onClose={() => setProfileOpen(false)}
+        onAuthChange={async (u, newToken) => {
+          setUser(u);
+          if (newToken) {
+            setToken(newToken);
+            localStorage.setItem(TOKEN_KEY, newToken);
+            localStorage.removeItem(SESSION_KEY);
+            setSessionId(null);
+            setMessages([]);
+            await refreshUserData(newToken);
+            await loadRestaurants(newToken);
+          } else {
+            await refreshUserData(token);
+            await loadRestaurants(token);
+          }
+          if (selectedRest) openMenu(selectedRest.restaurant.id);
+        }}
+      />
+
+      <McpConnectModal open={mcpOpen} token={token} onClose={() => setMcpOpen(false)} />
+    </div>
+  );
+}

@@ -1,0 +1,2 @@
+- 2026-12-22 | S1 | failure: Server stopped before rebuild and not restarted caused Failed to fetch on localhost:3000
+- 2026-12-22 | S2 | failure: Unclosed libSQL client handle caused Windows exit 0xC0000005 on scripts/eval.ts shutdown

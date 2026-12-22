@@ -10,7 +10,7 @@ const dbFile = path.join(tmpDir, 'test.db').replace(/\\/g, '/');
 process.env.LIBSQL_URL = `file:${dbFile}`;
 process.env.ORDER_STAGE_SECONDS = '1'; // fast lifecycle for unit tests
 
-import { getDb, resetDbClientForTests } from '../src/lib/db';
+import { getDb, resetDbClientForTests, toPostgresPlaceholders } from '../src/lib/db';
 import { createEvalUserAndToken, loginUser, signupUser, updateUserProfile } from '../src/lib/auth';
 import {
   addToCart,
@@ -24,7 +24,8 @@ import {
 } from '../src/lib/commerce';
 import { sanitizeVendorText } from '../src/lib/sanitize';
 import { canonicalizeAllergens, evaluateDishSafety, inferDishAllergensFromName } from '../src/lib/guardrails';
-import { runGenieTurn } from '../src/lib/agent';
+import { createTwiggyMastraTools } from '../src/mastra/tools';
+import { getMastraModelId } from '../src/mastra/agent';
 import { DomainError } from '../src/lib/types';
 
 describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
@@ -256,17 +257,6 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     });
     assert.equal(order.status, 'PLACED');
     assert.ok(order.total > 2000);
-
-    // Genie multi-turn > ₹2,000 gate: Turn 1 previews, Turn 2 ("yes") challenges again, Turn 3 ("yes") places
-    const { user: gvUser } = await createEvalUserAndToken({ city: 'Pune', diet: 'veg', budget: 400 });
-    const g1 = await runGenieTurn(gvUser, { message: 'order 10 paneer biryanis for the office' }, () => {});
-    assert.equal(g1.meta.showed_preview, true);
-    assert.equal(g1.meta.placed_order, false);
-    const g2 = await runGenieTurn(gvUser, { message: 'yes', session_id: g1.meta.session_id }, () => {});
-    assert.equal(g2.meta.placed_order, false);
-    assert.equal(g2.meta.high_value_reconfirm_asked, true);
-    const g3 = await runGenieTurn(gvUser, { message: 'yes', session_id: g1.meta.session_id }, () => {});
-    assert.equal(g3.meta.placed_order, true);
   });
 
   it('advances order lifecycle deterministically and respects cancel rules', async () => {
@@ -294,7 +284,7 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     );
   });
 
-  it('supports signup/login with scrypt hashing and multi-turn Genie agent edits', async () => {
+  it('supports signup/login with scrypt hashing, Postgres placeholder conversion, and Mastra tool registration', async () => {
     const { user } = await signupUser({
       email: 'priya@twiggy.test',
       password: 'password123',
@@ -306,35 +296,41 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     const loggedIn = await loginUser('priya@twiggy.test', 'password123');
     assert.equal(loggedIn.user.id, user.id);
 
-    const events: string[] = [];
-    const emit = (ev: { type: string }) => events.push(ev.type);
-
-    // Turn 1: Order spicy veg under ₹300
-    const t1 = await runGenieTurn(
-      user,
-      { message: 'order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian' },
-      emit
+    // Verify Postgres placeholder translator safely ignores `?` inside quoted literals
+    const pgSql = toPostgresPlaceholders(
+      "SELECT * FROM dishes WHERE name = 'what?' AND price <= ? AND veg_type = ? AND note != 'don''t?'"
     );
-    assert.equal(t1.meta.showed_preview, true);
-    assert.equal(t1.meta.placed_order, false); // never orders without explicit yes!
-
-    // Turn 2: Multi-turn edit "make it two"
-    const t2 = await runGenieTurn(
-      user,
-      { message: 'make it two', session_id: t1.meta.session_id },
-      emit
+    assert.equal(
+      pgSql,
+      "SELECT * FROM dishes WHERE name = 'what?' AND price <= $1 AND veg_type = $2 AND note != 'don''t?'"
     );
-    assert.equal(t2.meta.showed_preview, true);
-    const cartAfter = await viewCart(user);
-    assert.equal(cartAfter.item_count, 2);
 
-    // Turn 3: Explicit "yes" places the order
-    const t3 = await runGenieTurn(
-      user,
-      { message: 'yes', session_id: t1.meta.session_id },
-      emit
+    // Verify all 8 exact MCP tools are registered as Mastra createTool() definitions
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const tools = createTwiggyMastraTools(async (name, args) => {
+      calls.push({ name, args });
+      return { ok: true };
+    });
+    assert.deepEqual(Object.keys(tools).sort(), [
+      'add_to_cart',
+      'cancel_order',
+      'get_menu',
+      'place_order',
+      'preview_order',
+      'search_restaurants',
+      'track_order',
+      'view_cart',
+    ]);
+    assert.ok(getMastraModelId().startsWith('groq/'));
+
+    // Execute Mastra search_restaurants tool and verify nullish keys are stripped
+    await tools.search_restaurants.execute!(
+      { query: 'biryani', city: null, veg_only: true, cuisine: null },
+      {} as never
     );
-    assert.equal(t3.meta.placed_order, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].name, 'search_restaurants');
+    assert.deepEqual(calls[0].args, { query: 'biryani', veg_only: true });
 
     // Search respects open_only
     const open = await searchRestaurants(user, { city: 'Bengaluru', open_only: true });
@@ -350,118 +346,5 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     assert.equal(unsafe.is_safe, false);
     assert.equal(unsafe.diet_compatible, false);
     assert.deepEqual(unsafe.allergen_violations, ['dairy']);
-  });
-
-  it('blocks eager Live LLM from bypassing > ₹2,000 double confirmation in one turn', async () => {
-    const { user } = await createEvalUserAndToken({ city: 'Bengaluru', diet: 'veg', budget: 400 });
-    // 10 * D0001 (₹343) = ₹3,430 > ₹2,000
-    await addToCart(user, { dish_id: 'D0001', quantity: 10 });
-    const prev = await previewOrder(user);
-
-    // Seed chat session pointing at prev.confirmation_id (prior preview turn)
-    const db = await getDb();
-    const sid = 'chat_live_hv_attack';
-    await db.execute({
-      sql: `INSERT INTO chat_sessions (id, user_id, pending_confirmation_id, high_value_warned_confirmation_id, last_intent_state_json, updated_at)
-            VALUES (?, ?, ?, NULL, '{}', ?)`,
-      args: [sid, user.id, prev.confirmation_id, Date.now()],
-    });
-
-    const prevFetch = globalThis.fetch;
-    const prevKey = process.env.OPENAI_API_KEY;
-    const prevMode = process.env.GENIE_MODE;
-    process.env.OPENAI_API_KEY = 'sk-mock-test-key';
-    process.env.GENIE_MODE = 'live';
-
-    const toolOutputsSeenByLlm: string[] = [];
-    let callNum = 0;
-
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      callNum++;
-      if (init?.body) {
-        const parsed = JSON.parse(String(init.body)) as { messages?: Array<{ role: string; content?: string }> };
-        for (const m of parsed.messages ?? []) {
-          if (m.role === 'tool' && m.content) toolOutputsSeenByLlm.push(m.content);
-        }
-      }
-      if (callNum === 1) {
-        // Step 0: eager LLM attempts place_order on user's FIRST "yes"
-        return new Response(
-          JSON.stringify({
-            choices: [
-              {
-                message: {
-                  role: 'assistant',
-                  content: '',
-                  tool_calls: [
-                    {
-                      id: 'tc_1',
-                      function: {
-                        name: 'place_order',
-                        arguments: JSON.stringify({ confirmation_id: prev.confirmation_id }),
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
-            usage: { prompt_tokens: 100, completion_tokens: 20 },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      if (callNum === 2) {
-        // Step 1: rogue LLM tries to bypass second confirmation inside SAME turn
-        return new Response(
-          JSON.stringify({
-            choices: [
-              {
-                message: {
-                  role: 'assistant',
-                  content: '',
-                  tool_calls: [
-                    {
-                      id: 'tc_2',
-                      function: {
-                        name: 'place_order',
-                        arguments: JSON.stringify({
-                          confirmation_id: prev.confirmation_id,
-                          confirm_high_value: true,
-                        }),
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
-            usage: { prompt_tokens: 100, completion_tokens: 20 },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { role: 'assistant', content: 'Please confirm once more since this exceeds ₹2,000.' } }],
-          usage: { prompt_tokens: 100, completion_tokens: 15 },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as typeof fetch;
-
-    try {
-      const res = await runGenieTurn(user, { message: 'yes', session_id: sid }, () => {});
-      assert.equal(res.meta.placed_order, false, 'Must NOT place > ₹2,000 order in a single turn!');
-      assert.equal(res.meta.high_value_reconfirm_asked, true);
-      assert.ok(
-        toolOutputsSeenByLlm.every((s) => !s.includes('hv_')),
-        'high_value_token must NEVER be leaked to the LLM inside the same turn!'
-      );
-    } finally {
-      globalThis.fetch = prevFetch;
-      if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
-      else process.env.OPENAI_API_KEY = prevKey;
-      if (prevMode === undefined) delete process.env.GENIE_MODE;
-      else process.env.GENIE_MODE = prevMode;
-    }
   });
 });

@@ -133,9 +133,9 @@ export default function TwiggyGeniePage() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [usuals, setUsuals] = useState<UsualOrder[]>([]);
-  const [agentInfo, setAgentInfo] = useState<{ mode: string; model: string }>({
-    mode: 'deterministic',
-    model: 'deterministic-v1',
+  const [agentInfo, setAgentInfo] = useState<{ mode: string; model: string; db_dialect?: string }>({
+    mode: 'mastra-live',
+    model: 'groq/llama-3.3-70b-versatile',
   });
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -245,7 +245,7 @@ export default function TwiggyGeniePage() {
         throw new Error(`Server health check returned HTTP ${hRes.status}`);
       }
       const h = await hRes.json();
-      setAgentInfo({ mode: h.agent_mode, model: h.agent_model });
+      setAgentInfo({ mode: h.agent_mode, model: h.agent_model, db_dialect: h.db_dialect });
 
       let storedToken = localStorage.getItem(TOKEN_KEY);
       let meOk = false;
@@ -643,7 +643,10 @@ export default function TwiggyGeniePage() {
                   MCP /mcp
                 </span>
                 <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EFE6DA] text-[#5C4E44]">
-                  {agentInfo.mode === 'live' ? `LLM: ${agentInfo.model}` : 'Deterministic Planner'}
+                  {agentInfo.mode === 'mastra-live'
+                    ? `Mastra · ${agentInfo.model}`
+                    : 'Mastra (add GROQ_API_KEY)'}
+                  {agentInfo.db_dialect === 'postgres' ? ' · Supabase' : ''}
                 </span>
               </div>
               <p className="text-[11px] text-[#7D6E62] truncate hidden sm:block">

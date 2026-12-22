@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Client, Transaction } from '@libsql/client';
+import type { DbAdapter, DbTransaction } from './db';
 import { getDb } from './db';
 import {
   canonicalizeAllergens,
@@ -390,7 +390,7 @@ export async function getMenu(
   };
 }
 
-async function loadCartWithExecutor(exec: Client | Transaction, user: AuthUser): Promise<CartDTO> {
+async function loadCartWithExecutor(exec: DbAdapter | DbTransaction, user: AuthUser): Promise<CartDTO> {
   const cRes = await exec.execute({
     sql: `SELECT c.user_id, c.restaurant_id, c.version,
                  r.name as r_name, r.is_open as r_open, r.city as r_city, r.lat as r_lat, r.lng as r_lng
@@ -563,7 +563,7 @@ export async function addToCart(user: AuthUser, input: AddToCartInput): Promise<
     // Ensure cart row exists
     const now = Date.now();
     await tx.execute({
-      sql: `INSERT OR IGNORE INTO carts (user_id, restaurant_id, version, updated_at) VALUES (?, NULL, 1, ?)`,
+      sql: `INSERT INTO carts (user_id, restaurant_id, version, updated_at) VALUES (?, NULL, 1, ?) ON CONFLICT (user_id) DO NOTHING`,
       args: [user.id, now],
     });
 
@@ -1026,8 +1026,8 @@ export async function placeOrder(user: AuthUser, input: PlaceOrderInput): Promis
     }
 
     await tx.execute({
-      sql: `INSERT OR IGNORE INTO order_events (id, order_id, status, message, created_at)
-            VALUES (?, ?, 'PLACED', ?, ?)`,
+      sql: `INSERT INTO order_events (id, order_id, status, message, created_at)
+            VALUES (?, ?, 'PLACED', ?, ?) ON CONFLICT (order_id, status) DO NOTHING`,
       args: [`ev_${crypto.randomBytes(8).toString('hex')}`, orderId, STAGE_MESSAGES.PLACED, now],
     });
 
@@ -1053,7 +1053,7 @@ export async function placeOrder(user: AuthUser, input: PlaceOrderInput): Promis
 }
 
 async function reconcileOrderStatusWithExecutor(
-  exec: Client | Transaction,
+  exec: DbAdapter | DbTransaction,
   orderId: string,
   userId: string
 ): Promise<void> {
@@ -1089,14 +1089,14 @@ async function reconcileOrderStatusWithExecutor(
     const status = ORDER_LIFECYCLE[idx];
     const eventTime = Math.min(now, createdAt + idx * stageMs);
     await exec.execute({
-      sql: `INSERT OR IGNORE INTO order_events (id, order_id, status, message, created_at)
-            VALUES (?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO order_events (id, order_id, status, message, created_at)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT (order_id, status) DO NOTHING`,
       args: [`ev_${crypto.randomBytes(8).toString('hex')}`, orderId, status, STAGE_MESSAGES[status], eventTime],
     });
   }
 }
 
-async function loadOrderDTO(exec: Client | Transaction, orderId: string, userId: string): Promise<OrderDTO> {
+async function loadOrderDTO(exec: DbAdapter | DbTransaction, orderId: string, userId: string): Promise<OrderDTO> {
   const res = await exec.execute({
     sql: `SELECT o.*, r.name as r_name
           FROM orders o
@@ -1228,8 +1228,8 @@ export async function cancelOrder(
       args: [cancelReason, now, id, user.id],
     });
     await tx.execute({
-      sql: `INSERT OR IGNORE INTO order_events (id, order_id, status, message, created_at)
-            VALUES (?, ?, 'CANCELLED', ?, ?)`,
+      sql: `INSERT INTO order_events (id, order_id, status, message, created_at)
+            VALUES (?, ?, 'CANCELLED', ?, ?) ON CONFLICT (order_id, status) DO NOTHING`,
       args: [`ev_${crypto.randomBytes(8).toString('hex')}`, id, `Order cancelled: ${cancelReason}`, now],
     });
 
@@ -1265,8 +1265,8 @@ export async function advanceOrderForDemo(user: AuthUser, orderId: string): Prom
         args: [nextStatus, now, id, user.id],
       });
       await tx.execute({
-        sql: `INSERT OR IGNORE INTO order_events (id, order_id, status, message, created_at)
-              VALUES (?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO order_events (id, order_id, status, message, created_at)
+              VALUES (?, ?, ?, ?, ?) ON CONFLICT (order_id, status) DO NOTHING`,
         args: [`ev_${crypto.randomBytes(8).toString('hex')}`, id, nextStatus, STAGE_MESSAGES[nextStatus], now],
       });
     }

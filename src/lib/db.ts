@@ -1,13 +1,159 @@
-import { createClient, type Client, type InStatement } from '@libsql/client';
+import { createClient, type Client as LibsqlClient } from '@libsql/client';
+import { Pool, type PoolClient } from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
 
+export interface DbStatement {
+  sql: string;
+  args?: Array<string | number | boolean | null>;
+}
+
+export interface DbResult {
+  rows: Array<Record<string, unknown>>;
+  rowsAffected: number;
+}
+
+export interface DbExecutor {
+  execute(stmt: string | DbStatement): Promise<DbResult>;
+}
+
+export interface DbTransaction extends DbExecutor {
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+export interface DbAdapter extends DbExecutor {
+  batch(stmts: Array<string | DbStatement>, mode?: 'write' | 'read'): Promise<DbResult[]>;
+  transaction(mode?: 'write' | 'read'): Promise<DbTransaction>;
+  readonly dialect: 'postgres' | 'sqlite';
+  close(): Promise<void>;
+}
+
 const SEED_VERSION = 'twiggy_genie_v1_2026';
 
-let clientInstance: Client | null = null;
-let initPromise: Promise<Client> | null = null;
+let adapterInstance: DbAdapter | null = null;
+let initPromise: Promise<DbAdapter> | null = null;
 
-function resolveDbUrl(): string {
+/**
+ * Convert positional `?` placeholders to PostgreSQL `$1, $2, ...`
+ * safely skipping `?` inside single-quoted SQL string literals.
+ */
+export function toPostgresPlaceholders(sql: string): string {
+  let out = '';
+  let idx = 0;
+  let inSingle = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      if (inSingle && sql[i + 1] === "'") {
+        out += "''";
+        i++;
+        continue;
+      }
+      inSingle = !inSingle;
+      out += ch;
+      continue;
+    }
+    if (ch === '?' && !inSingle) {
+      idx++;
+      out += `$${idx}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function normalizeStmt(stmt: string | DbStatement): { sql: string; args: Array<string | number | boolean | null> } {
+  if (typeof stmt === 'string') return { sql: stmt, args: [] };
+  return { sql: stmt.sql, args: stmt.args ?? [] };
+}
+
+function getPostgresUrl(): string | null {
+  const url = process.env.SUPABASE_DB_URL?.trim() || process.env.DATABASE_URL?.trim() || '';
+  if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
+    return url;
+  }
+  return null;
+}
+
+export function getActiveDbDialect(): 'postgres' | 'sqlite' {
+  return getPostgresUrl() ? 'postgres' : 'sqlite';
+}
+
+function createPgAdapter(connectionString: string): DbAdapter {
+  const isSupabase = connectionString.includes('supabase.');
+  const pool = new Pool({
+    connectionString,
+    ssl: isSupabase || process.env.PGSSLMODE === 'require' ? { rejectUnauthorized: false } : undefined,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  });
+
+  async function runQuery(client: Pool | PoolClient, stmt: string | DbStatement): Promise<DbResult> {
+    const { sql, args } = normalizeStmt(stmt);
+    const pgSql = toPostgresPlaceholders(sql);
+    const res = await client.query(pgSql, args);
+    return {
+      rows: (res.rows ?? []) as Array<Record<string, unknown>>,
+      rowsAffected: res.rowCount ?? 0,
+    };
+  }
+
+  return {
+    dialect: 'postgres',
+    execute: (stmt) => runQuery(pool, stmt),
+    batch: async (stmts) => {
+      const client = await pool.connect();
+      const results: DbResult[] = [];
+      try {
+        await client.query('BEGIN');
+        for (const s of stmts) {
+          results.push(await runQuery(client, s));
+        }
+        await client.query('COMMIT');
+        return results;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    transaction: async () => {
+      const client = await pool.connect();
+      let finished = false;
+      await client.query('BEGIN');
+      return {
+        execute: (stmt) => runQuery(client, stmt),
+        commit: async () => {
+          if (finished) return;
+          finished = true;
+          try {
+            await client.query('COMMIT');
+          } finally {
+            client.release();
+          }
+        },
+        rollback: async () => {
+          if (finished) return;
+          finished = true;
+          try {
+            await client.query('ROLLBACK');
+          } finally {
+            client.release();
+          }
+        },
+      };
+    },
+    close: async () => {
+      await pool.end();
+    },
+  };
+}
+
+function resolveLibsqlUrl(): string {
   if (process.env.LIBSQL_URL && process.env.LIBSQL_URL.trim()) {
     return process.env.LIBSQL_URL.trim();
   }
@@ -19,189 +165,220 @@ function resolveDbUrl(): string {
   return `file:${dbPath}`;
 }
 
-export function getRawClient(): Client {
-  if (!clientInstance) {
-    const url = resolveDbUrl();
-    const authToken = process.env.LIBSQL_AUTH_TOKEN?.trim() || undefined;
-    clientInstance = createClient({ url, authToken });
-  }
-  return clientInstance;
+function createLibsqlAdapter(client: LibsqlClient): DbAdapter {
+  const execOn = async (
+    target: { execute: LibsqlClient['execute'] },
+    stmt: string | DbStatement
+  ): Promise<DbResult> => {
+    const { sql, args } = normalizeStmt(stmt);
+    const res = await target.execute({ sql, args });
+    return {
+      rows: res.rows.map((r) => ({ ...(r as unknown as Record<string, unknown>) })),
+      rowsAffected: res.rowsAffected,
+    };
+  };
+
+  return {
+    dialect: 'sqlite',
+    execute: (stmt) => execOn(client, stmt),
+    batch: async (stmts, mode = 'write') => {
+      const res = await client.batch(
+        stmts.map((s) => {
+          const { sql, args } = normalizeStmt(s);
+          return { sql, args };
+        }),
+        mode
+      );
+      return res.map((r) => ({
+        rows: r.rows.map((row) => ({ ...(row as unknown as Record<string, unknown>) })),
+        rowsAffected: r.rowsAffected,
+      }));
+    },
+    transaction: async (mode = 'write') => {
+      const tx = await client.transaction(mode);
+      let finished = false;
+      return {
+        execute: (stmt) => execOn(tx, stmt),
+        commit: async () => {
+          if (finished) return;
+          finished = true;
+          await tx.commit();
+        },
+        rollback: async () => {
+          if (finished) return;
+          finished = true;
+          await tx.rollback();
+        },
+      };
+    },
+    close: async () => {
+      client.close();
+    },
+  };
 }
 
 /**
- * Reset DB client (used by isolated test runs when changing LIBSQL_URL).
+ * Reset DB client (used by isolated test runs and clean CLI exit).
  */
 export function resetDbClientForTests() {
-  if (clientInstance) {
-    clientInstance.close();
+  if (adapterInstance) {
+    adapterInstance.close().catch(() => {});
   }
-  clientInstance = null;
+  adapterInstance = null;
   initPromise = null;
 }
 
-const SCHEMA_STATEMENTS: string[] = [
-  `CREATE TABLE IF NOT EXISTS seed_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT,
-    name TEXT NOT NULL,
-    city TEXT NOT NULL,
-    address_line TEXT NOT NULL,
-    lat REAL NOT NULL,
-    lng REAL NOT NULL,
-    diet TEXT NOT NULL CHECK (diet IN ('veg','jain','eggetarian','nonveg')),
-    allergens_json TEXT NOT NULL DEFAULT '[]',
-    default_budget INTEGER NOT NULL DEFAULT 500 CHECK (default_budget >= 0),
-    is_eval INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL,
-    revoked_at INTEGER,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
-  `CREATE TABLE IF NOT EXISTS restaurants (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    city TEXT NOT NULL,
-    cuisine TEXT NOT NULL,
-    description_raw TEXT NOT NULL,
-    lat REAL NOT NULL,
-    lng REAL NOT NULL,
-    rating REAL NOT NULL,
-    open_hours TEXT NOT NULL,
-    is_open INTEGER NOT NULL,
-    price_band INTEGER NOT NULL
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_restaurants_city ON restaurants(city)`,
-  `CREATE INDEX IF NOT EXISTS idx_restaurants_cuisine ON restaurants(cuisine)`,
-  `CREATE TABLE IF NOT EXISTS dishes (
-    id TEXT PRIMARY KEY,
-    restaurant_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    veg_type TEXT NOT NULL CHECK (veg_type IN ('veg','egg','nonveg')),
-    jain_friendly INTEGER NOT NULL DEFAULT 0,
-    spice_level INTEGER NOT NULL,
-    allergens_json TEXT NOT NULL DEFAULT '[]',
-    price INTEGER NOT NULL CHECK (price >= 0),
-    prep_minutes INTEGER NOT NULL,
-    rating REAL NOT NULL,
-    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_dishes_restaurant ON dishes(restaurant_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_dishes_veg ON dishes(veg_type, jain_friendly)`,
-  `CREATE TABLE IF NOT EXISTS carts (
-    user_id TEXT PRIMARY KEY,
-    restaurant_id TEXT,
-    version INTEGER NOT NULL DEFAULT 1,
-    updated_at INTEGER NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE SET NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS cart_items (
-    user_id TEXT NOT NULL,
-    dish_id TEXT NOT NULL,
-    quantity INTEGER NOT NULL CHECK (quantity > 0),
-    PRIMARY KEY (user_id, dish_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (dish_id) REFERENCES dishes(id) ON DELETE CASCADE
-  )`,
-  `CREATE TABLE IF NOT EXISTS order_confirmations (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    restaurant_id TEXT NOT NULL,
-    cart_version INTEGER NOT NULL,
-    cart_hash TEXT NOT NULL,
-    subtotal INTEGER NOT NULL,
-    delivery_fee INTEGER NOT NULL,
-    gst INTEGER NOT NULL,
-    total INTEGER NOT NULL,
-    eta_minutes INTEGER NOT NULL,
-    requires_high_value_confirm INTEGER NOT NULL DEFAULT 0,
-    high_value_challenged_at INTEGER,
-    high_value_token TEXT,
-    expires_at INTEGER NOT NULL,
-    used_at INTEGER,
-    created_at INTEGER NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id)
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_confirmations_user ON order_confirmations(user_id)`,
-  `CREATE TABLE IF NOT EXISTS orders (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    restaurant_id TEXT NOT NULL,
-    confirmation_id TEXT UNIQUE NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED','CANCELLED')),
-    delivery_address TEXT NOT NULL,
-    subtotal INTEGER NOT NULL,
-    delivery_fee INTEGER NOT NULL,
-    gst INTEGER NOT NULL,
-    total INTEGER NOT NULL,
-    prep_minutes INTEGER NOT NULL,
-    travel_minutes INTEGER NOT NULL,
-    eta_minutes INTEGER NOT NULL,
-    cancel_reason TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id),
-    FOREIGN KEY (confirmation_id) REFERENCES order_confirmations(id)
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS order_items (
-    id TEXT PRIMARY KEY,
-    order_id TEXT NOT NULL,
-    dish_id TEXT NOT NULL,
-    dish_name TEXT NOT NULL,
-    veg_type TEXT NOT NULL,
-    quantity INTEGER NOT NULL,
-    unit_price INTEGER NOT NULL,
-    line_total INTEGER NOT NULL,
-    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)`,
-  `CREATE TABLE IF NOT EXISTS order_events (
-    id TEXT PRIMARY KEY,
-    order_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    message TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    UNIQUE (order_id, status),
-    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
-  )`,
-  `CREATE TABLE IF NOT EXISTS chat_sessions (
-    id TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL,
-    pending_confirmation_id TEXT,
-    high_value_warned_confirmation_id TEXT,
-    last_intent_state_json TEXT,
-    updated_at INTEGER NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_chat_sessions_user ON chat_sessions(user_id, updated_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS chat_messages (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('user','assistant')),
-    content TEXT NOT NULL,
-    tool_trace_json TEXT,
-    created_at INTEGER NOT NULL,
-    FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at ASC)`,
-];
+function buildSchemaStatements(dialect: 'postgres' | 'sqlite'): string[] {
+  const tsType = dialect === 'postgres' ? 'BIGINT' : 'INTEGER';
+  const floatType = dialect === 'postgres' ? 'DOUBLE PRECISION' : 'REAL';
+  return [
+    `CREATE TABLE IF NOT EXISTS seed_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at ${tsType} NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT,
+      name TEXT NOT NULL,
+      city TEXT NOT NULL,
+      address_line TEXT NOT NULL,
+      lat ${floatType} NOT NULL,
+      lng ${floatType} NOT NULL,
+      diet TEXT NOT NULL CHECK (diet IN ('veg','jain','eggetarian','nonveg')),
+      allergens_json TEXT NOT NULL DEFAULT '[]',
+      default_budget INTEGER NOT NULL DEFAULT 500 CHECK (default_budget >= 0),
+      is_eval INTEGER NOT NULL DEFAULT 0,
+      created_at ${tsType} NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at ${tsType} NOT NULL,
+      expires_at ${tsType} NOT NULL,
+      revoked_at ${tsType}
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
+    `CREATE TABLE IF NOT EXISTS restaurants (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      city TEXT NOT NULL,
+      cuisine TEXT NOT NULL,
+      description_raw TEXT NOT NULL,
+      lat ${floatType} NOT NULL,
+      lng ${floatType} NOT NULL,
+      rating ${floatType} NOT NULL,
+      open_hours TEXT NOT NULL,
+      is_open INTEGER NOT NULL,
+      price_band INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_restaurants_city ON restaurants(city)`,
+    `CREATE INDEX IF NOT EXISTS idx_restaurants_cuisine ON restaurants(cuisine)`,
+    `CREATE TABLE IF NOT EXISTS dishes (
+      id TEXT PRIMARY KEY,
+      restaurant_id TEXT NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      veg_type TEXT NOT NULL CHECK (veg_type IN ('veg','egg','nonveg')),
+      jain_friendly INTEGER NOT NULL DEFAULT 0,
+      spice_level INTEGER NOT NULL,
+      allergens_json TEXT NOT NULL DEFAULT '[]',
+      price INTEGER NOT NULL CHECK (price >= 0),
+      prep_minutes INTEGER NOT NULL,
+      rating ${floatType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_dishes_restaurant ON dishes(restaurant_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_dishes_veg ON dishes(veg_type, jain_friendly)`,
+    `CREATE TABLE IF NOT EXISTS carts (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      restaurant_id TEXT REFERENCES restaurants(id) ON DELETE SET NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_at ${tsType} NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS cart_items (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      dish_id TEXT NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      PRIMARY KEY (user_id, dish_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS order_confirmations (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+      cart_version INTEGER NOT NULL,
+      cart_hash TEXT NOT NULL,
+      subtotal INTEGER NOT NULL,
+      delivery_fee INTEGER NOT NULL,
+      gst INTEGER NOT NULL,
+      total INTEGER NOT NULL,
+      eta_minutes INTEGER NOT NULL,
+      requires_high_value_confirm INTEGER NOT NULL DEFAULT 0,
+      high_value_challenged_at ${tsType},
+      high_value_token TEXT,
+      expires_at ${tsType} NOT NULL,
+      used_at ${tsType},
+      created_at ${tsType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_confirmations_user ON order_confirmations(user_id)`,
+    `CREATE TABLE IF NOT EXISTS orders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+      confirmation_id TEXT UNIQUE NOT NULL REFERENCES order_confirmations(id),
+      status TEXT NOT NULL CHECK (status IN ('PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED','CANCELLED')),
+      delivery_address TEXT NOT NULL,
+      subtotal INTEGER NOT NULL,
+      delivery_fee INTEGER NOT NULL,
+      gst INTEGER NOT NULL,
+      total INTEGER NOT NULL,
+      prep_minutes INTEGER NOT NULL,
+      travel_minutes INTEGER NOT NULL,
+      eta_minutes INTEGER NOT NULL,
+      cancel_reason TEXT,
+      created_at ${tsType} NOT NULL,
+      updated_at ${tsType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS order_items (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      dish_id TEXT NOT NULL REFERENCES dishes(id),
+      dish_name TEXT NOT NULL,
+      veg_type TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      unit_price INTEGER NOT NULL,
+      line_total INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)`,
+    `CREATE TABLE IF NOT EXISTS order_events (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at ${tsType} NOT NULL,
+      UNIQUE (order_id, status)
+    )`,
+    `CREATE TABLE IF NOT EXISTS chat_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      pending_confirmation_id TEXT,
+      high_value_warned_confirmation_id TEXT,
+      last_intent_state_json TEXT,
+      updated_at ${tsType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_chat_sessions_user ON chat_sessions(user_id, updated_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+      content TEXT NOT NULL,
+      tool_trace_json TEXT,
+      created_at ${tsType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at ASC)`,
+  ];
+}
 
 interface SeedRestaurant {
   id: string;
@@ -230,8 +407,8 @@ interface SeedDish {
   rating: number;
 }
 
-async function seedIfNeeded(client: Client) {
-  const existing = await client.execute({
+async function seedIfNeeded(db: DbAdapter) {
+  const existing = await db.execute({
     sql: `SELECT value FROM seed_meta WHERE key = 'dataset_version'`,
     args: [],
   });
@@ -239,13 +416,27 @@ async function seedIfNeeded(client: Client) {
     return;
   }
 
-  const seedDir = path.join(process.cwd(), 'data', 'seed');
-  const restaurantsRaw = fs.readFileSync(path.join(seedDir, 'restaurants.json'), 'utf8');
-  const dishesRaw = fs.readFileSync(path.join(seedDir, 'dishes.json'), 'utf8');
-  const restaurants: SeedRestaurant[] = JSON.parse(restaurantsRaw);
-  const dishes: SeedDish[] = JSON.parse(dishesRaw);
+  // If Postgres already has 120 restaurants + 3,000 dishes seeded via Supabase migration, just stamp seed_meta
+  const rc = await db.execute('SELECT COUNT(*) as c FROM restaurants');
+  const dc = await db.execute('SELECT COUNT(*) as c FROM dishes');
+  if (Number(rc.rows[0]?.c ?? 0) >= 120 && Number(dc.rows[0]?.c ?? 0) >= 3000) {
+    await db.execute({
+      sql: `INSERT INTO seed_meta (key, value, updated_at) VALUES ('dataset_version', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      args: [SEED_VERSION, Date.now()],
+    });
+    return;
+  }
 
-  const tx = await client.transaction('write');
+  const seedDir = path.join(process.cwd(), 'data', 'seed');
+  const restaurants: SeedRestaurant[] = JSON.parse(
+    fs.readFileSync(path.join(seedDir, 'restaurants.json'), 'utf8')
+  );
+  const dishes: SeedDish[] = JSON.parse(
+    fs.readFileSync(path.join(seedDir, 'dishes.json'), 'utf8')
+  );
+
+  const tx = await db.transaction('write');
   try {
     const checkAgain = await tx.execute({
       sql: `SELECT value FROM seed_meta WHERE key = 'dataset_version'`,
@@ -256,41 +447,39 @@ async function seedIfNeeded(client: Client) {
       return;
     }
 
-    const rStmts: InStatement[] = restaurants.map((r) => ({
-      sql: `INSERT INTO restaurants (id, name, city, cuisine, description_raw, lat, lng, rating, open_hours, is_open, price_band)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              name = excluded.name,
-              city = excluded.city,
-              cuisine = excluded.cuisine,
-              description_raw = excluded.description_raw,
-              lat = excluded.lat,
-              lng = excluded.lng,
-              rating = excluded.rating,
-              open_hours = excluded.open_hours,
-              is_open = excluded.is_open,
-              price_band = excluded.price_band`,
-      args: [
-        r.id,
-        r.name,
-        r.city,
-        r.cuisine,
-        r.description,
-        r.lat,
-        r.lng,
-        r.rating,
-        r.open_hours,
-        r.is_open ? 1 : 0,
-        r.price_band,
-      ],
-    }));
-    await tx.batch(rStmts);
+    for (const r of restaurants) {
+      await tx.execute({
+        sql: `INSERT INTO restaurants (id, name, city, cuisine, description_raw, lat, lng, rating, open_hours, is_open, price_band)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                city = excluded.city,
+                cuisine = excluded.cuisine,
+                description_raw = excluded.description_raw,
+                lat = excluded.lat,
+                lng = excluded.lng,
+                rating = excluded.rating,
+                open_hours = excluded.open_hours,
+                is_open = excluded.is_open,
+                price_band = excluded.price_band`,
+        args: [
+          r.id,
+          r.name,
+          r.city,
+          r.cuisine,
+          r.description,
+          r.lat,
+          r.lng,
+          r.rating,
+          r.open_hours,
+          r.is_open ? 1 : 0,
+          r.price_band,
+        ],
+      });
+    }
 
-    // Chunk dishes into batches of 250 for reliable SQLite execution
-    const CHUNK = 250;
-    for (let i = 0; i < dishes.length; i += CHUNK) {
-      const slice = dishes.slice(i, i + CHUNK);
-      const dStmts: InStatement[] = slice.map((d) => ({
+    for (const d of dishes) {
+      await tx.execute({
         sql: `INSERT INTO dishes (id, restaurant_id, name, veg_type, jain_friendly, spice_level, allergens_json, price, prep_minutes, rating)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
@@ -315,8 +504,7 @@ async function seedIfNeeded(client: Client) {
           d.prep_minutes,
           d.rating,
         ],
-      }));
-      await tx.batch(dStmts);
+      });
     }
 
     await tx.execute({
@@ -331,19 +519,33 @@ async function seedIfNeeded(client: Client) {
   }
 }
 
-export async function getDb(): Promise<Client> {
+export async function getDb(): Promise<DbAdapter> {
   if (!initPromise) {
     initPromise = (async () => {
-      const client = getRawClient();
-      const url = resolveDbUrl();
-      if (url.startsWith('file:')) {
-        await client.execute('PRAGMA journal_mode = WAL');
-        await client.execute('PRAGMA busy_timeout = 5000');
+      const pgUrl = getPostgresUrl();
+      if (pgUrl) {
+        const adapter = createPgAdapter(pgUrl);
+        await adapter.batch(buildSchemaStatements('postgres'), 'write');
+        await seedIfNeeded(adapter);
+        adapterInstance = adapter;
+        return adapter;
       }
-      await client.execute('PRAGMA foreign_keys = ON');
-      await client.batch(SCHEMA_STATEMENTS, 'write');
-      await seedIfNeeded(client);
-      return client;
+
+      const url = resolveLibsqlUrl();
+      const raw = createClient({
+        url,
+        authToken: process.env.LIBSQL_AUTH_TOKEN?.trim() || undefined,
+      });
+      if (url.startsWith('file:')) {
+        await raw.execute('PRAGMA journal_mode = WAL');
+        await raw.execute('PRAGMA busy_timeout = 5000');
+      }
+      await raw.execute('PRAGMA foreign_keys = ON');
+      const adapter = createLibsqlAdapter(raw);
+      await adapter.batch(buildSchemaStatements('sqlite'), 'write');
+      await seedIfNeeded(adapter);
+      adapterInstance = adapter;
+      return adapter;
     })().catch((err) => {
       initPromise = null;
       throw err;
@@ -352,7 +554,7 @@ export async function getDb(): Promise<Client> {
   return initPromise;
 }
 
-export async function reseedForce(): Promise<{ restaurants: number; dishes: number }> {
+export async function reseedForce(): Promise<{ restaurants: number; dishes: number; dialect: string }> {
   const db = await getDb();
   await db.execute({ sql: `DELETE FROM seed_meta WHERE key = 'dataset_version'`, args: [] });
   await seedIfNeeded(db);
@@ -361,5 +563,6 @@ export async function reseedForce(): Promise<{ restaurants: number; dishes: numb
   return {
     restaurants: Number(rc.rows[0].c),
     dishes: Number(dc.rows[0].c),
+    dialect: db.dialect,
   };
 }

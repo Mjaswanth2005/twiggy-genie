@@ -11,7 +11,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full Mermaid diagram, normalize
 
 - **Commerce API**: `/api/restaurants`, `/api/restaurants/[id]/menu`, `/api/cart`, `/api/orders`, `/api/orders/preview`, `/api/orders/[id]/cancel`, `/api/orders/[id]/stream` (SSE), `/api/auth/*`, `/api/profile`, `/api/eval/token`
 - **Remote MCP Server**: `POST /mcp` (stateless Streamable HTTP via `@modelcontextprotocol/sdk` `WebStandardStreamableHTTPServerTransport`), bearer auth per user
-- **Genie Web App**: Streaming SSE chat, collapsible tool-call trace (G1), preference memory `"Your usual"` (G2), live order status tracker over SSE (G3), live cart & restaurant explorer, voice ordering (Web Speech API), Hinglish support, and time-of-day starter chips
+- **Genie Web App**: Streaming SSE chat powered by **Mastra (`@mastra/core@1.91.0`) + Groq (`qwen/qwen3.8-27b`)**, collapsible tool-call trace (G1), preference memory `"Your usual"` (G2), live order status tracker over SSE (G3), live cart & restaurant explorer, voice ordering (Web Speech API), Hinglish support, and time-of-day starter chips
 
 ---
 
@@ -87,11 +87,11 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 ### Environment Variables (`.env.example`)
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `LIBSQL_URL` | No | `file:./data/twiggy.db` | Local SQLite DB or remote Turso/libSQL URL for cloud deployments |
-| `LIBSQL_AUTH_TOKEN` | No | — | Auth token when using remote libSQL |
-| `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` | No | — | Enables live LLM tool-calling mode via OpenAI-compatible endpoint |
-| `LLM_MODEL` | No | Provider default | Override model name |
-| `GENIE_MODE` | No | `auto` | `auto` (live if key present, else deterministic), `live`, or `deterministic` |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes (cloud) | — | Supabase project URL (`https://<ref>.supabase.co`) |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes (cloud) | — | Supabase publishable key |
+| `SUPABASE_DB_URL` | Yes (cloud) | SQLite fallback | Postgres connection string (`pg` Pool with full ACID transactions). Falls back to local SQLite `file:./data/twiggy.db` when unset so tests run offline |
+| `GROQ_API_KEY` | Yes | — | Groq API key for the Mastra Agent (`@mastra/core`) |
+| `GROQ_MODEL` | No | `qwen/qwen3.8-27b` | Override Groq model ID |
 | `ORDER_STAGE_SECONDS` | No | `12` | Seconds per lifecycle stage (`DELIVERED` in `4 * ORDER_STAGE_SECONDS`) |
 
 ### Test Logins & Instant Guest Session
@@ -108,7 +108,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | M1 | Auth, profile & per-user isolation | ✅ Complete | `scrypt` password hashing, SHA-256 hashed bearer tokens, HttpOnly session cookie, isolated carts/orders/chats |
 | M2 | Commerce API, filters, ETA, lifecycle simulator, closed restaurants | ✅ Complete | 120 restaurants, 3,000 dishes (exact IDs), Haversine travel ETA, deterministic stage progression |
 | M3 | Remote Streamable HTTP MCP server (`/mcp`) | ✅ Complete | Stateless `WebStandardStreamableHTTPServerTransport`, all 8 tools, verified with official `@modelcontextprotocol/sdk` Client |
-| M4 | Genie agent (multi-turn, clarifying Q, preview & wait for yes) | ✅ Complete | Server-persisted chat sessions, turn guards block same-turn `place_order`, swaps & qty edits |
+| M4 | Genie agent (multi-turn, clarifying Q, preview & wait for yes) | ✅ Complete | **Mastra (`@mastra/core@1.91.0`)** `Agent` + `createTool()` on Groq (`qwen/qwen3.8-27b`), server-persisted chat sessions & turn guards |
 | M5 | Code-level guardrails (allergens, diet, > ₹2,000, prompt injections) | ✅ Complete | Enforced in `add_to_cart`, `preview_order`, and atomic `place_order` tx; all 8 seeded injections neutralized |
 | M6 | Reproducible eval script (≥ 25 intents) | ✅ Complete | Runs all **40 intents** (`npm run eval`) and saves trace to `eval-results.json` |
 | G1 | Streaming replies with collapsible tool-call trace | ✅ Complete | SSE tokens + expandable args/JSON/latency/error badge per tool call |
@@ -123,7 +123,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 ### Automated Tests
 ```bash
 npx tsc --noEmit   # TypeScript strict check
-npm test           # 11/11 unit & guardrail integration tests (incl. Live LLM bypass)
+npm test           # 10/10 unit & guardrail tests (incl. Postgres placeholders & Mastra tools)
 npm run test:mcp   # Real @modelcontextprotocol/sdk HTTP client test against live /mcp
 npm run test:stress # 20 parallel users, 10x place_order race, 8x /mcp isolation
 ```

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { resolveLlmConfig } from '@/lib/agent';
+import { getSupabaseUrl } from '@/lib/supabase';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,7 +17,10 @@ export async function GET() {
     restaurants: Number(r.rows[0].c),
     dishes: Number(d.rows[0].c),
     mcp_endpoint: '/mcp',
-    agent_mode: llm ? 'live' : 'deterministic',
-    agent_model: llm ? llm.model : 'deterministic-v1',
+    db_dialect: db.dialect,
+    supabase_configured: Boolean(getSupabaseUrl()),
+    agent_framework: llm.provider,
+    agent_mode: llm.configured ? 'mastra-live' : 'mastra-missing-key',
+    agent_model: llm.model,
   });
 }

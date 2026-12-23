@@ -26,6 +26,7 @@ import {
   Search,
   MapPin,
   Wrench,
+  Users,
 } from 'lucide-react';
 import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
@@ -1193,13 +1194,49 @@ export default function TwiggyGeniePage() {
                           ETA ~{cart.eta_minutes} min ({cart.prep_minutes} prep + {cart.travel_minutes} travel)
                         </p>
                       </div>
-                      <button
-                        onClick={handleClearCart}
-                        className="p-1.5 rounded-lg text-[#8D7D6F] hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                        title="Clear cart"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={async () => {
+                            if (!token || !cart?.restaurant_id) return;
+                            try {
+                              const res = await fetch('/api/group', {
+                                method: 'POST',
+                                headers: {
+                                  'Content-Type': 'application/json',
+                                  Authorization: `Bearer ${token}`,
+                                },
+                                body: JSON.stringify({
+                                  restaurant_id: cart.restaurant_id,
+                                  title: `${cart.restaurant_name} Group Order`,
+                                }),
+                              });
+                              const json = await res.json();
+                              if (!res.ok) {
+                                showToast('err', json.error ?? 'Could not create group order');
+                                return;
+                              }
+                              const url = `${window.location.origin}${json.share_path}`;
+                              await navigator.clipboard.writeText(url).catch(() => {});
+                              showToast('ok', `Group order ${json.group.code} created! Link copied.`);
+                              window.open(json.share_path, '_blank', 'noopener,noreferrer');
+                            } catch {
+                              showToast('err', 'Network error creating group order.');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FFF0E5] hover:bg-[#FFE0C7] text-[#B84300] text-[11px] font-bold cursor-pointer"
+                          title="Create shareable group order link"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          Group
+                        </button>
+                        <button
+                          onClick={handleClearCart}
+                          className="p-1.5 rounded-lg text-[#8D7D6F] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Clear cart"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="space-y-2.5">

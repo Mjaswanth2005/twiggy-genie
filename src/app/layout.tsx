@@ -1,11 +1,13 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
+import { JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
+const eduHand = localFont({
+  src: './fonts/EduVICWANTHand-VariableFont_wght.ttf',
   variable: '--font-sans',
-  weight: ['400', '500', '600', '700', '800'],
+  weight: '400 700',
+  display: 'swap',
 });
 
 const mono = JetBrains_Mono({
@@ -26,7 +28,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${mono.variable}`}>
+    <html lang="en" className={`${eduHand.variable} ${mono.variable}`}>
       <body className="font-sans antialiased bg-[#FAF7F2] text-[#1C1613] selection:bg-[#E85D04]/15 selection:text-[#1C1613]">
         {children}
       </body>

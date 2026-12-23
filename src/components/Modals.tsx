@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, Copy, Check, Shield, Terminal, User, LogIn } from 'lucide-react';
+import { gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
 import {
   AllergenSlug,
   Diet,
@@ -43,6 +44,23 @@ export function ProfileAuthModal({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (!open || prefersReducedMotion()) return;
+      gsap.from('[data-gsap-backdrop]', { opacity: 0, duration: 0.2, ease: 'power1.out' });
+      gsap.from('[data-gsap-dialog]', {
+        scale: 0.94,
+        y: 16,
+        opacity: 0,
+        duration: 0.32,
+        ease: 'back.out(1.4)',
+        clearProps: 'transform,opacity',
+      });
+    },
+    { scope: modalRef, dependencies: [open] }
+  );
 
   React.useEffect(() => {
     if (user && open) {
@@ -122,8 +140,8 @@ export function ProfileAuthModal({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Profile and Safety Guardrails" className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
+    <div ref={modalRef} data-gsap-backdrop role="dialog" aria-modal="true" aria-label="Profile and Safety Guardrails" className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4">
+      <div data-gsap-dialog className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#EFE6DA]">
           <div className="flex items-center gap-2">
             <Shield className="w-5 h-5 text-[#E85D04]" />
@@ -331,6 +349,23 @@ export function McpConnectModal({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
+  const mcpModalRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (!open || prefersReducedMotion()) return;
+      gsap.from('[data-gsap-backdrop]', { opacity: 0, duration: 0.2, ease: 'power1.out' });
+      gsap.from('[data-gsap-dialog]', {
+        scale: 0.94,
+        y: 16,
+        opacity: 0,
+        duration: 0.32,
+        ease: 'back.out(1.4)',
+        clearProps: 'transform,opacity',
+      });
+    },
+    { scope: mcpModalRef, dependencies: [open] }
+  );
   if (!open) return null;
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
@@ -360,8 +395,8 @@ export function McpConnectModal({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Connect Any AI Assistant via MCP" className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-xl overflow-hidden">
+    <div ref={mcpModalRef} data-gsap-backdrop role="dialog" aria-modal="true" aria-label="Connect Any AI Assistant via MCP" className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4">
+      <div data-gsap-dialog className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#EFE6DA]">
           <div className="flex items-center gap-2">
             <Terminal className="w-5 h-5 text-[#E85D04]" />

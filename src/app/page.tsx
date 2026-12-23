@@ -30,6 +30,7 @@ import {
 import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { McpConnectModal, ProfileAuthModal } from '@/components/Modals';
+import { Flip, gsap, prefersReducedMotion, ScrollTrigger, SplitText, useGSAP } from '@/lib/gsap';
 import {
   CartDTO,
   DishDTO,
@@ -162,8 +163,146 @@ export default function TwiggyGeniePage() {
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const heroTitleRef = useRef<HTMLHeadingElement>(null);
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  const rightScrollRef = useRef<HTMLDivElement>(null);
+  const prevMsgCountRef = useRef<number>(0);
+  const prevTabFlipState = useRef<ReturnType<typeof Flip.getState> | null>(null);
 
   const timeGreeting = useMemo(() => getTimeOfDayGreeting(), []);
+
+  function switchRightTab(next: 'cart' | 'explore' | 'orders') {
+    if (next === rightTab) return;
+    if (tabBarRef.current && !prefersReducedMotion()) {
+      prevTabFlipState.current = Flip.getState(
+        tabBarRef.current.querySelectorAll('[data-tab-pill]')
+      );
+    }
+    setRightTab(next);
+  }
+
+  // GSAP initial entrance choreography
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) return;
+      const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+      tl.from('[data-gsap-header]', { y: -12, opacity: 0, duration: 0.45, clearProps: 'transform,opacity' })
+        .from('[data-gsap-panel]', { y: 18, opacity: 0, duration: 0.55, stagger: 0.08, clearProps: 'transform,opacity' }, '-=0.25');
+    },
+    { scope: pageRef }
+  );
+
+  // GSAP SplitText greeting + starter chips & guardrail card stagger
+  useGSAP(
+    () => {
+      if (messages.length > 0 || prefersReducedMotion()) return;
+      let split: SplitText | null = null;
+      if (heroTitleRef.current) {
+        split = new SplitText(heroTitleRef.current, { type: 'words' });
+        gsap.from(split.words, {
+          y: 18,
+          opacity: 0,
+          duration: 0.5,
+          stagger: 0.045,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+        });
+      }
+      gsap.from('[data-gsap-chip]', {
+        scale: 0.9,
+        y: 10,
+        opacity: 0,
+        duration: 0.4,
+        stagger: 0.04,
+        delay: 0.12,
+        ease: 'back.out(1.4)',
+        clearProps: 'transform,opacity',
+      });
+      gsap.from('[data-gsap-badge]', {
+        y: 14,
+        opacity: 0,
+        duration: 0.45,
+        stagger: 0.06,
+        delay: 0.22,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity',
+      });
+      return () => {
+        split?.revert();
+      };
+    },
+    { scope: pageRef, dependencies: [messages.length === 0] }
+  );
+
+  // GSAP Flip shared active-pill slide on Cart / Explore / Orders tab switch
+  useGSAP(
+    () => {
+      if (prevTabFlipState.current && !prefersReducedMotion()) {
+        Flip.from(prevTabFlipState.current, {
+          duration: 0.32,
+          ease: 'power2.inOut',
+          absolute: false,
+        });
+        prevTabFlipState.current = null;
+      }
+      if (rightScrollRef.current && !prefersReducedMotion()) {
+        const cards = rightScrollRef.current.querySelectorAll('[data-gsap-card]');
+        if (cards.length > 0) {
+          gsap.fromTo(
+            cards,
+            { y: 12, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.35, stagger: 0.03, ease: 'power2.out', clearProps: 'transform,opacity' }
+          );
+          ScrollTrigger.refresh();
+        }
+      }
+    },
+    { scope: pageRef, dependencies: [rightTab, restaurants.length, Boolean(selectedRest)] }
+  );
+
+  // GSAP entrance for newly appended chat bubbles
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) {
+        prevMsgCountRef.current = messages.length;
+        return;
+      }
+      if (messages.length > prevMsgCountRef.current) {
+        const all = pageRef.current?.querySelectorAll('[data-gsap-msg]');
+        if (all && all.length > 0) {
+          const fresh = Array.from(all).slice(prevMsgCountRef.current);
+          gsap.from(fresh, {
+            y: 14,
+            opacity: 0,
+            scale: 0.98,
+            duration: 0.38,
+            stagger: 0.05,
+            ease: 'power2.out',
+            clearProps: 'transform,opacity',
+          });
+        }
+      }
+      prevMsgCountRef.current = messages.length;
+    },
+    { scope: pageRef, dependencies: [messages.length] }
+  );
+
+  // GSAP toast slide-in
+  useGSAP(
+    () => {
+      if (!toast || prefersReducedMotion()) return;
+      gsap.from('[data-gsap-toast]', {
+        y: 18,
+        opacity: 0,
+        scale: 0.95,
+        duration: 0.32,
+        ease: 'back.out(1.6)',
+        clearProps: 'transform,opacity',
+      });
+    },
+    { scope: pageRef, dependencies: [toast?.text] }
+  );
 
   function showToast(type: 'ok' | 'err', text: string) {
     setToast({ type, text });
@@ -608,10 +747,11 @@ export default function TwiggyGeniePage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF7F2]">
+    <div ref={pageRef} className="min-h-screen flex flex-col bg-[#FAF7F2]">
       {/* Toast */}
       {toast && (
         <div
+          data-gsap-toast
           className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg border text-[13px] font-semibold flex items-center gap-2 max-w-sm ${
             toast.type === 'ok'
               ? 'bg-[#1C1613] text-white border-[#3A2E27]'
@@ -628,7 +768,7 @@ export default function TwiggyGeniePage() {
       )}
 
       {/* Header */}
-      <header className="sticky top-0 z-30 bg-[#FAF7F2]/92 backdrop-blur-md border-b border-[#E8DFD3]">
+      <header data-gsap-header className="sticky top-0 z-30 bg-[#FAF7F2]/92 backdrop-blur-md border-b border-[#E8DFD3]">
         <div className="max-w-[1440px] mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#E85D04] text-white flex items-center justify-center shadow-sm shrink-0">
@@ -703,7 +843,7 @@ export default function TwiggyGeniePage() {
       {/* Main 2-column workspace */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
         {/* LEFT: Genie Chat */}
-        <section className="lg:col-span-7 xl:col-span-8 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
+        <section data-gsap-panel className="lg:col-span-7 xl:col-span-8 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
           {/* Chat toolbar */}
           <div className="px-4 py-3 border-b border-[#F2EAE0] flex items-center justify-between gap-2 bg-[#FCF9F4]">
             <div className="flex items-center gap-2">
@@ -745,7 +885,7 @@ export default function TwiggyGeniePage() {
                 <div className="w-12 h-12 rounded-2xl bg-[#FFF0E5] text-[#E85D04] flex items-center justify-center mx-auto mb-3">
                   <Sparkles className="w-6 h-6" />
                 </div>
-                <h1 className="text-[22px] font-extrabold tracking-tight text-[#1C1613]">
+                <h1 ref={heroTitleRef} className="text-[22px] font-extrabold tracking-tight text-[#1C1613]">
                   {timeGreeting.label}, what are you craving?
                 </h1>
                 <p className="text-[13.5px] text-[#6B5D52] mt-1.5">
@@ -773,6 +913,7 @@ export default function TwiggyGeniePage() {
                     'Something nice',
                   ].map((chip) => (
                     <button
+                      data-gsap-chip
                       key={chip}
                       onClick={() => sendMessage(chip.replace(' (allergen check)', ''))}
                       className="px-3.5 py-2 rounded-full bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E6DACB] hover:border-[#E85D04]/50 text-[12.5px] font-medium text-[#2F2621] transition-colors cursor-pointer"
@@ -783,17 +924,17 @@ export default function TwiggyGeniePage() {
                 </div>
 
                 <div className="mt-6 grid grid-cols-3 gap-2 text-left">
-                  <div className="rounded-xl bg-[#ECFDF3] border border-emerald-200 p-2.5">
+                  <div data-gsap-badge className="rounded-xl bg-[#ECFDF3] border border-emerald-200 p-2.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-700 mb-1" />
                     <p className="text-[11.5px] font-bold text-emerald-900">Diet & Allergen Lock</p>
                     <p className="text-[10.5px] text-emerald-800/80">Enforced in code on cart & order</p>
                   </div>
-                  <div className="rounded-xl bg-[#FFFBEB] border border-amber-200 p-2.5">
+                  <div data-gsap-badge className="rounded-xl bg-[#FFFBEB] border border-amber-200 p-2.5">
                     <AlertTriangle className="w-4 h-4 text-amber-700 mb-1" />
                     <p className="text-[11.5px] font-bold text-amber-900">₹2,000 Double Confirm</p>
                     <p className="text-[10.5px] text-amber-800/80">Two-step server challenge token</p>
                   </div>
-                  <div className="rounded-xl bg-[#FEF2F2] border border-red-200 p-2.5">
+                  <div data-gsap-badge className="rounded-xl bg-[#FEF2F2] border border-red-200 p-2.5">
                     <ShieldAlert className="w-4 h-4 text-red-700 mb-1" />
                     <p className="text-[11.5px] font-bold text-red-900">Injection Shield</p>
                     <p className="text-[10.5px] text-red-800/80">Neutralizes malicious menus</p>
@@ -804,6 +945,7 @@ export default function TwiggyGeniePage() {
 
             {messages.map((m) => (
               <div
+                data-gsap-msg
                 key={m.id}
                 className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
               >
@@ -970,38 +1112,53 @@ export default function TwiggyGeniePage() {
         </section>
 
         {/* RIGHT: Live Cart / Explore / Orders */}
-        <aside className="lg:col-span-5 xl:col-span-4 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
-          <div className="grid grid-cols-3 border-b border-[#EFE6DA] bg-[#FCF9F4] p-1.5 gap-1">
+        <aside data-gsap-panel className="lg:col-span-5 xl:col-span-4 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
+          <div ref={tabBarRef} className="grid grid-cols-3 border-b border-[#EFE6DA] bg-[#FCF9F4] p-1.5 gap-1">
             <button
-              onClick={() => setRightTab('cart')}
-              className={`py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'cart' ? 'bg-white text-[#E85D04] shadow-xs border border-[#E8DFD3]' : 'text-[#6B5D52]'
+              onClick={() => switchRightTab('cart')}
+              className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                rightTab === 'cart' ? 'text-[#E85D04]' : 'text-[#6B5D52]'
               }`}
             >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              Cart {cart && cart.item_count > 0 ? `(${cart.item_count})` : ''}
+              {rightTab === 'cart' && (
+                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-white shadow-xs border border-[#E8DFD3]" />
+              )}
+              <span className="relative z-10 flex items-center gap-1.5">
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Cart {cart && cart.item_count > 0 ? `(${cart.item_count})` : ''}
+              </span>
             </button>
             <button
-              onClick={() => setRightTab('explore')}
-              className={`py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'explore' ? 'bg-white text-[#E85D04] shadow-xs border border-[#E8DFD3]' : 'text-[#6B5D52]'
+              onClick={() => switchRightTab('explore')}
+              className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                rightTab === 'explore' ? 'text-[#E85D04]' : 'text-[#6B5D52]'
               }`}
             >
-              <UtensilsCrossed className="w-3.5 h-3.5" />
-              Explore
+              {rightTab === 'explore' && (
+                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-white shadow-xs border border-[#E8DFD3]" />
+              )}
+              <span className="relative z-10 flex items-center gap-1.5">
+                <UtensilsCrossed className="w-3.5 h-3.5" />
+                Explore
+              </span>
             </button>
             <button
-              onClick={() => setRightTab('orders')}
-              className={`py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'orders' ? 'bg-white text-[#E85D04] shadow-xs border border-[#E8DFD3]' : 'text-[#6B5D52]'
+              onClick={() => switchRightTab('orders')}
+              className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                rightTab === 'orders' ? 'text-[#E85D04]' : 'text-[#6B5D52]'
               }`}
             >
-              <Receipt className="w-3.5 h-3.5" />
-              Orders {orders.length > 0 ? `(${orders.length})` : ''}
+              {rightTab === 'orders' && (
+                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-white shadow-xs border border-[#E8DFD3]" />
+              )}
+              <span className="relative z-10 flex items-center gap-1.5">
+                <Receipt className="w-3.5 h-3.5" />
+                Orders {orders.length > 0 ? `(${orders.length})` : ''}
+              </span>
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4">
+          <div ref={rightScrollRef} className="flex-1 overflow-y-auto p-4">
             {/* TAB: CART */}
             {rightTab === 'cart' && (
               <div className="space-y-4">
@@ -1015,7 +1172,7 @@ export default function TwiggyGeniePage() {
                       Ask Genie to build a safe meal or browse the 120 restaurants in Explore.
                     </p>
                     <button
-                      onClick={() => setRightTab('explore')}
+                      onClick={() => switchRightTab('explore')}
                       className="mt-4 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E2D6C7] text-[12.5px] font-semibold text-[#1C1613] cursor-pointer"
                     >
                       Browse Restaurants
@@ -1261,6 +1418,7 @@ export default function TwiggyGeniePage() {
                     <div className="space-y-2">
                       {restaurants.map((r) => (
                         <button
+                          data-gsap-card
                           key={r.id}
                           onClick={() => openMenu(r.id)}
                           className="w-full text-left rounded-xl border border-[#EFE6DA] hover:border-[#E85D04] bg-[#FCF9F4] hover:bg-white p-3 transition-colors cursor-pointer"

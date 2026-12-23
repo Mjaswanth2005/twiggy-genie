@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-sans), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: var(--font-sans), "Edu VIC WA NT Hand", cursive, sans-serif;
   --font-mono: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
 }
 
@@ -13,8 +13,18 @@ html,
 body {
   margin: 0;
   padding: 0;
+  font-family: var(--font-sans), "Edu VIC WA NT Hand", cursive, sans-serif;
+  letter-spacing: 0.015em;
+  word-spacing: 0.12em;
   background-color: #faf7f2;
   color: #1c1613;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
 /* Subtle warm scrollbars */

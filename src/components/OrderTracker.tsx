@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChefHat,
@@ -12,6 +12,7 @@ import {
   PackageCheck,
 } from 'lucide-react';
 import { ORDER_LIFECYCLE, OrderDTO, OrderStatus } from '@/lib/types';
+import { gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
 
 const LABELS: Record<OrderStatus, { label: string; icon: React.ReactNode }> = {
   PLACED: { label: 'Placed', icon: <PackageCheck className="w-3.5 h-3.5" /> },
@@ -36,6 +37,7 @@ export function OrderTracker({
   const [order, setOrder] = useState<OrderDTO>(initialOrder);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const trackerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setOrder(initialOrder);
@@ -155,8 +157,30 @@ export function OrderTracker({
   const currentIdx = ORDER_LIFECYCLE.indexOf(order.status);
   const isCancelled = order.status === 'CANCELLED';
 
+  useGSAP(
+    () => {
+      if (isCancelled || prefersReducedMotion()) return;
+      const bars = trackerRef.current?.querySelectorAll('[data-gsap-stage="done"]');
+      if (bars && bars.length > 0) {
+        gsap.fromTo(
+          bars,
+          { scaleX: 0, transformOrigin: 'left center' },
+          { scaleX: 1, duration: 0.4, stagger: 0.06, ease: 'power2.out', clearProps: 'transform' }
+        );
+      }
+      if (order.status === 'DELIVERED' && trackerRef.current) {
+        gsap.fromTo(
+          trackerRef.current,
+          { scale: 0.985 },
+          { scale: 1, duration: 0.35, ease: 'back.out(2)', clearProps: 'transform' }
+        );
+      }
+    },
+    { scope: trackerRef, dependencies: [order.status] }
+  );
+
   return (
-    <div className={`rounded-2xl border border-[#E6DACB] bg-white shadow-sm ${compact ? 'p-3.5' : 'p-4'}`}>
+    <div ref={trackerRef} className={`rounded-2xl border border-[#E6DACB] bg-white shadow-sm ${compact ? 'p-3.5' : 'p-4'}`}>
       <div className="flex items-start justify-between gap-2 mb-3">
         <div>
           <div className="flex items-center gap-2">
@@ -196,7 +220,8 @@ export function OrderTracker({
             return (
               <div key={stage} className="flex flex-col items-center gap-1">
                 <div
-                  className={`w-full h-1.5 rounded-full transition-all duration-500 ${
+                  data-gsap-stage={done ? 'done' : 'pending'}
+                  className={`w-full h-1.5 rounded-full transition-colors duration-300 ${
                     done ? 'bg-[#E85D04]' : 'bg-[#EFE6DA]'
                   } ${active ? 'ring-2 ring-[#E85D04]/25' : ''}`}
                 />

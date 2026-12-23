@@ -63,6 +63,15 @@ export function ProfileAuthModal({
   );
 
   React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  React.useEffect(() => {
     if (user && open) {
       setName(user.name);
       setCity(user.city);
@@ -140,7 +149,17 @@ export function ProfileAuthModal({
   }
 
   return (
-    <div ref={modalRef} data-gsap-backdrop role="dialog" aria-modal="true" aria-label="Profile and Safety Guardrails" className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      ref={modalRef}
+      data-gsap-backdrop
+      role="dialog"
+      aria-modal="true"
+      aria-label="Profile and Safety Guardrails"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4"
+    >
       <div data-gsap-dialog className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#EFE6DA]">
           <div className="flex items-center gap-2">
@@ -366,6 +385,15 @@ export function McpConnectModal({
     },
     { scope: mcpModalRef, dependencies: [open] }
   );
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
@@ -395,20 +423,30 @@ export function McpConnectModal({
   }
 
   return (
-    <div ref={mcpModalRef} data-gsap-backdrop role="dialog" aria-modal="true" aria-label="Connect Any AI Assistant via MCP" className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div data-gsap-dialog className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#EFE6DA]">
+    <div
+      ref={mcpModalRef}
+      data-gsap-backdrop
+      role="dialog"
+      aria-modal="true"
+      aria-label="Connect Any AI Assistant via MCP"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-[#1C1613]/45 backdrop-blur-xs flex items-center justify-center p-3"
+    >
+      <div data-gsap-dialog className="bg-white border border-[#E6DACB] rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[#EFE6DA]">
           <div className="flex items-center gap-2">
             <Terminal className="w-5 h-5 text-[#E85D04]" />
-            <h2 className="font-bold text-[16px] text-[#1C1613]">Connect Any AI Assistant via MCP</h2>
+            <h2 className="font-bold text-[15.5px] text-[#1C1613]">Connect Any AI Assistant via MCP</h2>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg hover:bg-[#F5EFE6] cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-          <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DACB] p-3">
+        <div className="p-4 space-y-3 max-h-[82vh] overflow-y-auto">
+          <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DACB] p-2.5">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[11px] font-bold uppercase tracking-wide text-[#6B5D52]">
                 Streamable HTTP Endpoint
@@ -421,11 +459,11 @@ export function McpConnectModal({
                 {copied === 'url' ? 'Copied' : 'Copy'}
               </button>
             </div>
-            <code className="font-mono text-[13px] text-[#1C1613]">{mcpUrl}</code>
+            <code className="font-mono text-[12.5px] text-[#1C1613] break-all">{mcpUrl}</code>
           </div>
 
-          <div className="rounded-xl bg-[#1C1613] text-[#FAF7F2] p-3.5">
-            <div className="flex items-center justify-between mb-2">
+          <div className="rounded-xl bg-[#1C1613] text-[#FAF7F2] p-3">
+            <div className="flex items-center justify-between mb-1.5">
               <span className="text-[11px] font-semibold text-[#D6C8B8]">
                 Claude Desktop / Cursor / MCP Inspector Config
               </span>
@@ -437,11 +475,11 @@ export function McpConnectModal({
                 {copied === 'cfg' ? 'Copied' : 'Copy JSON'}
               </button>
             </div>
-            <pre className="font-mono text-[11.5px] leading-relaxed overflow-x-auto">{configSnippet}</pre>
+            <pre className="font-mono text-[11px] leading-snug whitespace-pre-wrap break-all">{configSnippet}</pre>
           </div>
 
-          <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DACB] p-3.5">
-            <div className="flex items-center justify-between mb-2">
+          <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DACB] p-3">
+            <div className="flex items-center justify-between mb-1.5">
               <span className="text-[11px] font-bold uppercase tracking-wide text-[#6B5D52]">
                 Eval Token Contract
               </span>
@@ -453,10 +491,10 @@ export function McpConnectModal({
                 {copied === 'curl' ? 'Copied' : 'Copy'}
               </button>
             </div>
-            <pre className="font-mono text-[11px] text-[#3A2F27] overflow-x-auto">{curlSnippet}</pre>
+            <pre className="font-mono text-[10.5px] text-[#3A2F27] whitespace-pre-wrap break-all">{curlSnippet}</pre>
           </div>
 
-          <p className="text-[12px] text-[#6B5D52]">
+          <p className="text-[11.5px] text-[#6B5D52] leading-snug">
             Exposed tools: <code className="font-mono text-[#B84300]">search_restaurants</code>,{' '}
             <code className="font-mono text-[#B84300]">get_menu</code>,{' '}
             <code className="font-mono text-[#B84300]">add_to_cart</code>,{' '}

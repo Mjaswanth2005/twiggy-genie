@@ -115,6 +115,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | G2 | Preference memory from past orders | ✅ Complete | Aggregates past non-cancelled orders into `"Your usual"` chip & LLM context |
 | G3 | Live order tracking pushed into chat (SSE) | ✅ Complete | `/api/orders/[id]/stream` pushes live stage updates to inline chat stepper + Orders drawer |
 | Bonus | Voice ordering (speech in & out), Hinglish, time-of-day chips | ✅ Complete | Web Speech API mic + read-aloud toggle, Hinglish NLU/replies, IST greeting chips |
+| Bonus | Group orders (shared link + per-member safety guardrails) | ✅ Complete | `/api/group`, `/api/group/[code]`, `/api/group/[code]/items`, and `/group/[code]` UI enforcing each friend's own diet & allergens |
 
 ---
 

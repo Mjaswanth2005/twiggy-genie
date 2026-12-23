@@ -19,7 +19,7 @@ flowchart LR
     MCP["Twiggy MCP Server (/mcp Streamable HTTP)"]
     API["Commerce REST API (/api/*)"]
     Core["Shared Domain Layer (commerce.ts + guardrails.ts + sanitize.ts)"]
-    DB[("libSQL / SQLite (file:./data/twiggy.db locally, LIBSQL_URL in cloud)")]
+    DB[("Supabase Postgres (pg Pool) / local libSQL SQLite fallback")]
 
     Ext -->|"Authorization: Bearer <token>"| MCP
     UI -->|"HttpOnly cookie / Bearer"| API
@@ -52,6 +52,8 @@ All timestamps are **`INTEGER` UTC epoch milliseconds**.
 - `order_events`: `id` PK, `order_id` FK -> `orders`, `status`, `message`, `created_at`, **`UNIQUE(order_id, status)`**
 - `chat_sessions`: `id` PK, `user_id` FK -> `users`, `pending_confirmation_id`, `high_value_warned_confirmation_id`, `last_intent_state_json`, `updated_at`
 - `chat_messages`: `id` PK, `session_id` FK -> `chat_sessions`, `user_id` FK -> `users`, `role` (`user|assistant`), `content`, `tool_trace_json`, `created_at`
+- `group_orders`: `code` PK, `host_user_id` FK -> `users`, `restaurant_id` FK -> `restaurants`, `title`, `status` (`OPEN|LOCKED|CANCELLED`), `created_at`, `expires_at`
+- `group_order_items`: `id` PK, `group_code` FK -> `group_orders`, `member_name`, `member_diet`, `member_allergens_json`, `dish_id` FK -> `dishes`, `dish_name`, `unit_price`, `quantity`, `created_at`
 
 ## 3. Auth, Isolation & Eval Contract
 

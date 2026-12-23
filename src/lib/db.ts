@@ -377,6 +377,29 @@ function buildSchemaStatements(dialect: 'postgres' | 'sqlite'): string[] {
       created_at ${tsType} NOT NULL
     )`,
     `CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at ASC)`,
+    `CREATE TABLE IF NOT EXISTS group_orders (
+      code TEXT PRIMARY KEY,
+      host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+      title TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('OPEN','LOCKED','CANCELLED')),
+      created_at ${tsType} NOT NULL,
+      expires_at ${tsType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_group_orders_host ON group_orders(host_user_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS group_order_items (
+      id TEXT PRIMARY KEY,
+      group_code TEXT NOT NULL REFERENCES group_orders(code) ON DELETE CASCADE,
+      member_name TEXT NOT NULL,
+      member_diet TEXT NOT NULL CHECK (member_diet IN ('veg','jain','eggetarian','nonveg')),
+      member_allergens_json TEXT NOT NULL DEFAULT '[]',
+      dish_id TEXT NOT NULL REFERENCES dishes(id),
+      dish_name TEXT NOT NULL,
+      unit_price INTEGER NOT NULL,
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      created_at ${tsType} NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_group_items_code ON group_order_items(group_code, created_at ASC)`,
   ];
 }
 

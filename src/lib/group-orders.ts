@@ -1,0 +1,254 @@
+import crypto from 'node:crypto';
+import { getDb } from './db';
+import { canonicalizeAllergens, evaluateDishSafety, normalizeDiet } from './guardrails';
+import { sanitizeVendorShort } from './sanitize';
+import { AllergenSlug, AuthUser, Diet, DomainError, VegType } from './types';
+
+const GROUP_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+export interface GroupOrderItemDTO {
+  id: string;
+  member_name: string;
+  member_diet: Diet;
+  member_allergens: AllergenSlug[];
+  dish_id: string;
+  dish_name: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+}
+
+export interface GroupOrderDTO {
+  code: string;
+  host_user_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  restaurant_city: string;
+  restaurant_is_open: boolean;
+  title: string;
+  status: 'OPEN' | 'LOCKED' | 'CANCELLED';
+  created_at: number;
+  expires_at: number;
+  items: GroupOrderItemDTO[];
+  subtotal: number;
+  member_count: number;
+}
+
+function generateCode(): string {
+  return crypto.randomBytes(4).toString('hex').toUpperCase();
+}
+
+export async function createGroupOrder(
+  host: AuthUser,
+  input: { restaurant_id: string; title?: string }
+): Promise<GroupOrderDTO> {
+  const db = await getDb();
+  const rid = input.restaurant_id.trim().toUpperCase();
+  const rRes = await db.execute({ sql: `SELECT * FROM restaurants WHERE id = ?`, args: [rid] });
+  if (rRes.rows.length === 0) {
+    throw new DomainError('NOT_FOUND', `Restaurant ${rid} not found.`, 404);
+  }
+  const rest = rRes.rows[0];
+  if (Number(rest.is_open) !== 1) {
+    throw new DomainError(
+      'RESTAURANT_CLOSED',
+      `${sanitizeVendorShort(String(rest.name), 80)} is closed and cannot host a group order.`,
+      409
+    );
+  }
+
+  const code = generateCode();
+  const now = Date.now();
+  const title = (input.title?.trim() || `${host.name}'s Group Order`).slice(0, 80);
+
+  await db.execute({
+    sql: `INSERT INTO group_orders (code, host_user_id, restaurant_id, title, status, created_at, expires_at)
+          VALUES (?, ?, ?, ?, 'OPEN', ?, ?)`,
+    args: [code, host.id, rid, title, now, now + GROUP_TTL_MS],
+  });
+
+  return getGroupOrder(code);
+}
+
+export async function getGroupOrder(codeRaw: string): Promise<GroupOrderDTO> {
+  const db = await getDb();
+  const code = codeRaw.trim().toUpperCase();
+  const gRes = await db.execute({
+    sql: `SELECT g.*, r.name as r_name, r.city as r_city, r.is_open as r_open
+          FROM group_orders g
+          JOIN restaurants r ON r.id = g.restaurant_id
+          WHERE g.code = ?`,
+    args: [code],
+  });
+  if (gRes.rows.length === 0) {
+    throw new DomainError('NOT_FOUND', `Group order ${code} not found.`, 404);
+  }
+  const g = gRes.rows[0];
+  const iRes = await db.execute({
+    sql: `SELECT * FROM group_order_items WHERE group_code = ? ORDER BY created_at ASC`,
+    args: [code],
+  });
+
+  const items: GroupOrderItemDTO[] = iRes.rows.map((r) => {
+    let member_allergens: AllergenSlug[] = [];
+    try {
+      member_allergens = canonicalizeAllergens(JSON.parse(String(r.member_allergens_json ?? '[]')));
+    } catch {
+      member_allergens = [];
+    }
+    const unit_price = Number(r.unit_price);
+    const quantity = Number(r.quantity);
+    return {
+      id: String(r.id),
+      member_name: String(r.member_name),
+      member_diet: String(r.member_diet) as Diet,
+      member_allergens,
+      dish_id: String(r.dish_id),
+      dish_name: sanitizeVendorShort(String(r.dish_name), 100),
+      unit_price,
+      quantity,
+      line_total: unit_price * quantity,
+    };
+  });
+
+  const subtotal = items.reduce((sum, i) => sum + i.line_total, 0);
+  const members = new Set(items.map((i) => i.member_name.toLowerCase()));
+
+  return {
+    code: String(g.code),
+    host_user_id: String(g.host_user_id),
+    restaurant_id: String(g.restaurant_id),
+    restaurant_name: sanitizeVendorShort(String(g.r_name), 96),
+    restaurant_city: String(g.r_city),
+    restaurant_is_open: Number(g.r_open) === 1,
+    title: String(g.title),
+    status: String(g.status) as 'OPEN' | 'LOCKED' | 'CANCELLED',
+    created_at: Number(g.created_at),
+    expires_at: Number(g.expires_at),
+    items,
+    subtotal,
+    member_count: members.size,
+  };
+}
+
+export async function addGroupOrderItem(
+  codeRaw: string,
+  input: {
+    member_name: string;
+    member_diet?: string;
+    member_allergens?: string[];
+    dish_id: string;
+    quantity?: number;
+  }
+): Promise<GroupOrderDTO> {
+  const db = await getDb();
+  const code = codeRaw.trim().toUpperCase();
+  const memberName = input.member_name.trim().slice(0, 48);
+  if (!memberName) {
+    throw new DomainError('VALIDATION_ERROR', 'Your name is required to join a group order.', 400);
+  }
+  const diet = input.member_diet ? normalizeDiet(input.member_diet) : 'veg';
+  if (!diet) {
+    throw new DomainError('VALIDATION_ERROR', 'member_diet must be veg, jain, eggetarian, or nonveg.', 400);
+  }
+  const allergens = canonicalizeAllergens(input.member_allergens ?? []);
+  const quantity = input.quantity ?? 1;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+    throw new DomainError('VALIDATION_ERROR', 'quantity must be an integer between 1 and 20.', 400);
+  }
+
+  const gRes = await db.execute({ sql: `SELECT * FROM group_orders WHERE code = ?`, args: [code] });
+  if (gRes.rows.length === 0) {
+    throw new DomainError('NOT_FOUND', `Group order ${code} not found.`, 404);
+  }
+  const g = gRes.rows[0];
+  if (String(g.status) !== 'OPEN') {
+    throw new DomainError('CONFLICT', `Group order ${code} is ${g.status} and cannot accept more items.`, 409);
+  }
+  if (Number(g.expires_at) <= Date.now()) {
+    throw new DomainError('CONFLICT', `Group order ${code} has expired.`, 410);
+  }
+
+  const dishId = input.dish_id.trim().toUpperCase();
+  const dRes = await db.execute({
+    sql: `SELECT d.*, r.is_open as r_open FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE d.id = ?`,
+    args: [dishId],
+  });
+  if (dRes.rows.length === 0) {
+    throw new DomainError('NOT_FOUND', `Dish ${dishId} not found.`, 404);
+  }
+  const d = dRes.rows[0];
+  if (String(d.restaurant_id) !== String(g.restaurant_id)) {
+    throw new DomainError(
+      'CART_RESTAURANT_CONFLICT',
+      `Dish ${dishId} does not belong to this group order's restaurant (${g.restaurant_id}).`,
+      409
+    );
+  }
+  if (Number(d.r_open) !== 1) {
+    throw new DomainError('RESTAURANT_CLOSED', 'Restaurant is closed and cannot take orders.', 409);
+  }
+
+  let dishAllergens: AllergenSlug[] = [];
+  try {
+    dishAllergens = canonicalizeAllergens(JSON.parse(String(d.allergens_json ?? '[]')));
+  } catch {
+    dishAllergens = [];
+  }
+  const dishName = sanitizeVendorShort(String(d.name), 100);
+  const safety = evaluateDishSafety(diet, allergens, {
+    name: dishName,
+    veg_type: String(d.veg_type) as VegType,
+    jain_friendly: Number(d.jain_friendly) === 1,
+    allergens: dishAllergens,
+  });
+  if (!safety.is_safe) {
+    throw new DomainError(
+      !safety.diet_compatible ? 'DIET_VIOLATION' : 'ALLERGEN_VIOLATION',
+      `Cannot add ${dishName} for ${memberName}: ${safety.blocked_reason}`,
+      422,
+      { blocked_allergens: safety.allergen_violations }
+    );
+  }
+
+  await db.execute({
+    sql: `INSERT INTO group_order_items (
+            id, group_code, member_name, member_diet, member_allergens_json,
+            dish_id, dish_name, unit_price, quantity, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      `gi_${crypto.randomBytes(6).toString('hex')}`,
+      code,
+      memberName,
+      diet,
+      JSON.stringify(allergens),
+      dishId,
+      dishName,
+      Number(d.price),
+      quantity,
+      Date.now(),
+    ],
+  });
+
+  return getGroupOrder(code);
+}
+
+export async function removeGroupOrderItem(
+  codeRaw: string,
+  itemId: string
+): Promise<GroupOrderDTO> {
+  const db = await getDb();
+  const code = codeRaw.trim().toUpperCase();
+  const gRes = await db.execute({ sql: `SELECT status FROM group_orders WHERE code = ?`, args: [code] });
+  if (gRes.rows.length === 0) {
+    throw new DomainError('NOT_FOUND', `Group order ${code} not found.`, 404);
+  }
+  if (String(gRes.rows[0].status) !== 'OPEN') {
+    throw new DomainError('CONFLICT', `Group order ${code} is not open.`, 409);
+  }
+  await db.execute({
+    sql: `DELETE FROM group_order_items WHERE id = ? AND group_code = ?`,
+    args: [itemId, code],
+  });
+  return getGroupOrder(code);
+}

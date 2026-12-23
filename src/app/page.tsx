@@ -159,13 +159,16 @@ export default function TwiggyGeniePage() {
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedToolJson, setExpandedToolJson] = useState<Record<string, boolean>>({});
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [speakOut, setSpeakOut] = useState(false);
   const [previewCard, setPreviewCard] = useState<OrderPreviewDTO | null>(null);
   const [hvChallenge, setHvChallenge] = useState<{ confirmation_id: string; high_value_token?: string } | null>(null);
   const [connError, setConnError] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
-  const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const speakOutRef = useRef(false);
   const pendingVoiceReplyRef = useRef(false);
   const sendMessageRef = useRef<(textOverride?: string) => Promise<void>>(async () => {});
@@ -364,7 +367,10 @@ export default function TwiggyGeniePage() {
     } catch {
       // ignore network error while logging out
     }
-    recognitionRef.current?.abort?.();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -421,6 +427,14 @@ export default function TwiggyGeniePage() {
         throw new Error(`Session check failed (HTTP ${meRes.status}). Please retry.`);
       }
       const meJson = await meRes.json();
+      // Reject leftover auto-guest eval tokens so human visitors always complete Auth & Safety Profile first
+      if (!meJson.user || meJson.user.is_eval) {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(SESSION_KEY);
+        setToken(null);
+        setUser(null);
+        return;
+      }
       setUser(meJson.user);
       setUsuals(meJson.usuals ?? []);
       setToken(storedToken);
@@ -454,7 +468,10 @@ export default function TwiggyGeniePage() {
   useEffect(() => {
     bootSession();
     return () => {
-      recognitionRef.current?.abort?.();
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -554,27 +571,29 @@ export default function TwiggyGeniePage() {
     }
   }
 
-  function toggleVoice() {
-    if (typeof window === 'undefined') return;
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      showToast('err', 'Voice input requires Chrome or Edge on desktop/Android.');
-      return;
-    }
-    if (!window.isSecureContext) {
-      showToast('err', 'Voice input requires HTTPS or localhost.');
-      return;
-    }
-    if (listening) {
+  async function toggleVoice() {
+    if (typeof window === 'undefined' || transcribing) return;
+
+    // Stop active recording -> transcribe via server Groq Whisper -> send to Genie
+    if (listening && mediaRecorderRef.current) {
       try {
-        recognitionRef.current?.stop();
+        mediaRecorderRef.current.stop();
       } catch {
-        // ignore stop error
+        setListening(false);
       }
-      setListening(false);
       return;
     }
-    // Unlock SpeechSynthesis during mic click gesture so reply speaks back automatically
+
+    if (!window.isSecureContext) {
+      showToast('err', 'Microphone access requires HTTPS or localhost.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('err', 'Audio recording is not supported in this browser.');
+      return;
+    }
+
+    // Unlock SpeechSynthesis inside the mic tap gesture so Genie can speak the reply back
     if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -584,67 +603,95 @@ export default function TwiggyGeniePage() {
       }
     }
 
-    const rec = new SpeechRec();
-    rec.lang = 'en-IN';
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.maxAlternatives = 1;
-
-    let finalTranscript = '';
-
-    rec.onresult = (e: any) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const piece = e.results[i]?.[0]?.transcript ?? '';
-        if (e.results[i]?.isFinal) {
-          finalTranscript += (finalTranscript ? ' ' : '') + piece.trim();
-        } else {
-          interim += piece;
-        }
-      }
-      const display = (finalTranscript + (interim ? ` ${interim}` : '')).trim();
-      if (display) setInput(display);
-      if (finalTranscript.trim()) {
-        const toSend = finalTranscript.trim();
-        finalTranscript = '';
-        pendingVoiceReplyRef.current = true;
-        try {
-          rec.stop();
-        } catch {
-          // ignore
-        }
-        setListening(false);
-        sendMessageRef.current(toSend);
-      }
-    };
-
-    rec.onerror = (e: any) => {
-      setListening(false);
-      const code = String(e?.error ?? '');
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
-        showToast('err', 'Microphone permission blocked. Allow mic access in browser site settings.');
-      } else if (code === 'audio-capture') {
-        showToast('err', 'No microphone found on this device.');
-      } else if (code === 'no-speech') {
-        showToast('err', 'No speech detected — tap the mic and speak clearly.');
-      } else if (code === 'network') {
-        showToast('err', 'Browser speech recognition service unavailable (network error).');
-      } else if (code && code !== 'aborted') {
-        showToast('err', `Voice input error: ${code}`);
-      }
-    };
-
-    rec.onend = () => {
-      setListening(false);
-    };
-
-    recognitionRef.current = rec;
     try {
-      rec.start();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      const mimeType =
+        typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported('audio/mp4')
+              ? 'audio/mp4'
+              : '';
+
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        setListening(false);
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        if (chunks.length === 0) {
+          showToast('err', 'No audio captured — tap mic, speak, then tap mic again to send.');
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 400) {
+          showToast('err', 'Recording too short — speak your order and tap mic again.');
+          return;
+        }
+
+        setTranscribing(true);
+        try {
+          const fd = new FormData();
+          fd.append('audio', blob, 'voice-order.webm');
+          const res = await fetch('/api/voice/transcribe', {
+            method: 'POST',
+            headers: {
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: fd,
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            throw new Error(json.error ?? `Transcription error (${res.status})`);
+          }
+          const transcript = String(json.text ?? '').trim();
+          if (!transcript) {
+            showToast('err', 'Could not catch any words — please try again.');
+            return;
+          }
+          setInput(transcript);
+          pendingVoiceReplyRef.current = true;
+          await sendMessageRef.current(transcript);
+        } catch (err) {
+          showToast('err', err instanceof Error ? err.message : 'Voice transcription failed.');
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      recorder.onerror = () => {
+        setListening(false);
+        stream.getTracks().forEach((t) => t.stop());
+        showToast('err', 'Microphone recording error. Please retry.');
+      };
+
+      recorder.start(250);
       setListening(true);
-    } catch {
-      setListening(false);
-      showToast('err', 'Could not start microphone. Please retry.');
+      showToast('ok', 'Listening — speak your order, then tap the red mic to send.');
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        showToast('err', 'Microphone permission denied. Allow mic access in browser settings.');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        showToast('err', 'No microphone found on this device.');
+      } else {
+        showToast('err', 'Could not access microphone.');
+      }
     }
   }
 
@@ -1285,20 +1332,33 @@ export default function TwiggyGeniePage() {
             <button
               type="button"
               onClick={toggleVoice}
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              disabled={sending || transcribing}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
                 listening
                   ? 'bg-red-600 text-white animate-pulse'
                   : 'bg-[#F5EFE6] hover:bg-[#EAE0D2] text-[#4A3D34]'
               }`}
-              title={listening ? 'Stop listening' : 'Voice ordering (speech to text)'}
+              title={
+                transcribing
+                  ? 'Transcribing voice...'
+                  : listening
+                    ? 'Stop & send voice order'
+                    : 'Voice ordering (tap to record, tap again to send)'
+              }
             >
               {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              disabled={sending}
-              placeholder='Try: "spicy veg under ₹300 in 30 min, no peanuts" or "make it two"'
+              disabled={sending || transcribing}
+              placeholder={
+                transcribing
+                  ? 'Transcribing your voice...'
+                  : listening
+                    ? 'Recording... speak your order, then tap red mic to send'
+                    : 'Try: "spicy veg under ₹300 in 30 min, no peanuts" or "make it two"'
+              }
               className="flex-1 px-4 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E2D6C7] text-[13.5px] focus:outline-none focus:border-[#E85D04] focus:bg-white transition-colors"
             />
             <button

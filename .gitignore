@@ -9,3 +9,6 @@ data/twiggy.db-shm
 eval-results.json
 *.tsbuildinfo
 next-env.d.ts
+
+.vercel
+.env*

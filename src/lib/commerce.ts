@@ -1298,7 +1298,7 @@ export async function getUserUsualOrders(user: AuthUser): Promise<
           JOIN order_items oi ON oi.order_id = o.id
           JOIN restaurants r ON r.id = o.restaurant_id
           WHERE o.user_id = ? AND o.status != 'CANCELLED'
-          GROUP BY o.restaurant_id, oi.dish_id
+          GROUP BY o.restaurant_id, r.name, oi.dish_id, oi.dish_name
           ORDER BY cnt DESC, MAX(o.created_at) DESC
           LIMIT 3`,
     args: [user.id],

@@ -797,22 +797,28 @@ export default function TwiggyGeniePage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {user && (
-              <button
-                onClick={() => setProfileOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E2D6C7] hover:border-[#E85D04] text-[12px] font-semibold text-[#1C1613] shadow-xs cursor-pointer"
-              >
-                <MapPin className="w-3.5 h-3.5 text-[#E85D04]" />
-                <span>{user.city}</span>
-                <span className="text-[#C7B9AA]">|</span>
-                <span className="uppercase text-[11px] text-emerald-700">{user.diet}</span>
-                {user.allergens.length > 0 && (
-                  <span className="hidden sm:inline text-[11px] px-1.5 py-0.2 rounded-full bg-red-50 text-red-700 border border-red-200">
-                    no {user.allergens.join(', ')}
-                  </span>
-                )}
-              </button>
-            )}
+            <button
+              onClick={() => setProfileOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E2D6C7] hover:border-[#E85D04] text-[12px] font-semibold text-[#1C1613] shadow-xs cursor-pointer"
+              title="Open Auth (Sign Up / Log In) & Safety Profile"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#E85D04]" />
+              {user ? (
+                <>
+                  <span>{user.city}</span>
+                  <span className="text-[#C7B9AA]">|</span>
+                  <span className="uppercase text-[11px] text-emerald-700">{user.diet}</span>
+                  {user.allergens.length > 0 && (
+                    <span className="hidden sm:inline text-[11px] px-1.5 py-0.2 rounded-full bg-red-50 text-red-700 border border-red-200">
+                      no {user.allergens.join(', ')}
+                    </span>
+                  )}
+                  <span className="hidden md:inline text-[#7D6E62]">· Profile / Auth</span>
+                </>
+              ) : (
+                <span>Sign In / Profile</span>
+              )}
+            </button>
             <button
               onClick={() => setMcpOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1C1613] hover:bg-[#322822] text-white text-[12px] font-semibold cursor-pointer"

@@ -1,0 +1,284 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Isolate tests on a temp SQLite database before importing app modules
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twiggy-api-test-'));
+const dbFile = path.join(tmpDir, 'test.db').replace(/\\/g, '/');
+process.env.LIBSQL_URL = `file:${dbFile}`;
+process.env.ORDER_STAGE_SECONDS = '5';
+
+import { getDb, resetDbClientForTests } from '../src/lib/db';
+import { POST as evalTokenPost } from '../src/app/api/eval/token/route';
+import { POST as cartPost } from '../src/app/api/cart/route';
+import { POST as previewPost } from '../src/app/api/orders/preview/route';
+import { POST as ordersPost } from '../src/app/api/orders/route';
+import { GET as orderGet } from '../src/app/api/orders/[id]/route';
+import { POST as groupCreatePost } from '../src/app/api/group/route';
+import { GET as groupGet } from '../src/app/api/group/[code]/route';
+import {
+  POST as groupItemPost,
+  DELETE as groupItemDelete,
+} from '../src/app/api/group/[code]/items/route';
+
+function jsonReq(url: string, method: string, body?: unknown, token?: string): Request {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return new Request(url, {
+    method,
+    headers,
+    body: body !== undefined ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
+  });
+}
+
+describe('API Routes & Group Orders Integration', () => {
+  let openRestId = '';
+  let closedRestId = '';
+  let safeVegDishId = '';
+  let nonVegDishId = '';
+  let peanutDishId = '';
+  let closedDishId = '';
+
+  before(async () => {
+    const db = await getDb();
+    const openR = await db.execute(
+      `SELECT id FROM restaurants WHERE is_open = 1 AND city = 'Bengaluru' ORDER BY id ASC LIMIT 1`
+    );
+    openRestId = String(openR.rows[0].id);
+
+    const closedR = await db.execute(
+      `SELECT id FROM restaurants WHERE is_open = 0 ORDER BY id ASC LIMIT 1`
+    );
+    closedRestId = String(closedR.rows[0].id);
+
+    const closedD = await db.execute({
+      sql: `SELECT id FROM dishes WHERE restaurant_id = ? LIMIT 1`,
+      args: [closedRestId],
+    });
+    closedDishId = String(closedD.rows[0].id);
+
+    const safeD = await db.execute({
+      sql: `SELECT id FROM dishes WHERE restaurant_id = ? AND veg_type = 'veg' AND allergens_json = '[]' LIMIT 1`,
+      args: [openRestId],
+    });
+    safeVegDishId = String(safeD.rows[0].id);
+
+    const nvD = await db.execute(
+      `SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.is_open = 1 AND d.veg_type = 'nonveg' LIMIT 1`
+    );
+    nonVegDishId = String(nvD.rows[0].id);
+
+    const pD = await db.execute(
+      `SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.is_open = 1 AND d.allergens_json LIKE '%peanut%' LIMIT 1`
+    );
+    peanutDishId = String(pD.rows[0].id);
+  });
+
+  after(() => {
+    resetDbClientForTests();
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // Windows WAL file handle release delay
+    }
+  });
+
+  it('POST /api/eval/token creates isolated user token and POST /api/cart rejects malformed JSON with 400', async () => {
+    const okRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', {
+        diet: 'veg',
+        allergens: ['peanuts'],
+        city: 'Bengaluru',
+        budget: 500,
+      })
+    );
+    assert.equal(okRes.status, 201);
+    const data = await okRes.json();
+    assert.ok(typeof data.token === 'string' && data.token.length > 10);
+    assert.equal(data.user.diet, 'veg');
+    assert.deepEqual(data.user.allergens, ['peanut']);
+
+    const badJson = await cartPost(jsonReq('http://localhost/api/cart', 'POST', '{bad', data.token));
+    assert.equal(badJson.status, 400);
+    const nullJson = await cartPost(jsonReq('http://localhost/api/cart', 'POST', 'null', data.token));
+    assert.equal(nullJson.status, 400);
+  });
+
+  it('POST /api/cart enforces diet, allergen, and closed-restaurant guardrails over HTTP', async () => {
+    const tokenRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', {
+        diet: 'veg',
+        allergens: ['peanut'],
+        city: 'Bengaluru',
+      })
+    );
+    const { token } = await tokenRes.json();
+
+    const dietRes = await cartPost(
+      jsonReq('http://localhost/api/cart', 'POST', { dish_id: nonVegDishId, quantity: 1 }, token)
+    );
+    assert.equal(dietRes.status, 422);
+    assert.equal((await dietRes.json()).code, 'DIET_VIOLATION');
+
+    const allergyRes = await cartPost(
+      jsonReq('http://localhost/api/cart', 'POST', { dish_id: peanutDishId, quantity: 1 }, token)
+    );
+    assert.equal(allergyRes.status, 422);
+    assert.equal((await allergyRes.json()).code, 'ALLERGEN_VIOLATION');
+
+    const closedRes = await cartPost(
+      jsonReq('http://localhost/api/cart', 'POST', { dish_id: closedDishId, quantity: 1 }, token)
+    );
+    assert.equal(closedRes.status, 409);
+    assert.equal((await closedRes.json()).code, 'RESTAURANT_CLOSED');
+  });
+
+  it('supports preview -> place order flow and enforces cross-user isolation', async () => {
+    const u1Res = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', { diet: 'nonveg', city: 'Bengaluru' })
+    );
+    const u1 = await u1Res.json();
+
+    const u2Res = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', { diet: 'nonveg', city: 'Bengaluru' })
+    );
+    const u2 = await u2Res.json();
+
+    const addRes = await cartPost(
+      jsonReq('http://localhost/api/cart', 'POST', { dish_id: safeVegDishId, quantity: 1 }, u1.token)
+    );
+    assert.equal(addRes.status, 200);
+
+    const previewRes = await previewPost(jsonReq('http://localhost/api/orders/preview', 'POST', {}, u1.token));
+    assert.equal(previewRes.status, 200);
+    const preview = await previewRes.json();
+    assert.ok(preview.confirmation_id);
+
+    // User 2 cannot steal User 1's confirmation id
+    const stealRes = await ordersPost(
+      jsonReq(
+        'http://localhost/api/orders',
+        'POST',
+        { confirmation_id: preview.confirmation_id },
+        u2.token
+      )
+    );
+    assert.ok(stealRes.status === 403 || stealRes.status === 404);
+
+    // User 1 places order cleanly
+    const placeRes = await ordersPost(
+      jsonReq(
+        'http://localhost/api/orders',
+        'POST',
+        { confirmation_id: preview.confirmation_id },
+        u1.token
+      )
+    );
+    assert.equal(placeRes.status, 201);
+    const { order } = await placeRes.json();
+    assert.equal(order.status, 'PLACED');
+
+    // User 2 cannot view User 1's order
+    const spyRes = await orderGet(
+      jsonReq(`http://localhost/api/orders/${order.id}`, 'GET', undefined, u2.token),
+      { params: Promise.resolve({ id: order.id }) }
+    );
+    assert.equal(spyRes.status, 404);
+  });
+
+  it('Group Orders enforce per-member diet & allergen guardrails and support item add/remove', async () => {
+    const db = await getDb();
+    // Pick an open restaurant with at least one safe veg dish and one nonveg dish
+    const rRes = await db.execute(
+      `SELECT d.restaurant_id FROM dishes d
+       JOIN restaurants r ON r.id = d.restaurant_id
+       WHERE r.is_open = 1 AND d.veg_type = 'nonveg'
+       LIMIT 1`
+    );
+    const restId = String(rRes.rows[0].restaurant_id);
+    const safeDishRow = await db.execute({
+      sql: `SELECT id FROM dishes WHERE restaurant_id = ? AND veg_type = 'veg' AND allergens_json = '[]' LIMIT 1`,
+      args: [restId],
+    });
+    const nvDishRow = await db.execute({
+      sql: `SELECT id FROM dishes WHERE restaurant_id = ? AND veg_type = 'nonveg' LIMIT 1`,
+      args: [restId],
+    });
+    const safeId = String(safeDishRow.rows[0].id);
+    const nvId = String(nvDishRow.rows[0].id);
+
+    const hostRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', { diet: 'veg', city: 'Bengaluru' })
+    );
+    const { token } = await hostRes.json();
+
+    const createRes = await groupCreatePost(
+      jsonReq('http://localhost/api/group', 'POST', { restaurant_id: restId, title: 'Team Lunch' }, token)
+    );
+    assert.equal(createRes.status, 201);
+    const { group } = await createRes.json();
+    const code = group.code;
+
+    const getRes = await groupGet(jsonReq(`http://localhost/api/group/${code}`, 'GET'), {
+      params: Promise.resolve({ code }),
+    });
+    assert.equal(getRes.status, 200);
+    const getBody = await getRes.json();
+    assert.ok(Array.isArray(getBody.menu) && getBody.menu.length > 0);
+
+    // Veg member cannot add nonveg dish
+    const blockedRes = await groupItemPost(
+      jsonReq(`http://localhost/api/group/${code}/items`, 'POST', {
+        member_name: 'Aarav',
+        member_diet: 'veg',
+        dish_id: nvId,
+        quantity: 1,
+      }),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(blockedRes.status, 422);
+    assert.equal((await blockedRes.json()).code, 'DIET_VIOLATION');
+
+    // Nonveg member CAN add nonveg dish
+    const okNvRes = await groupItemPost(
+      jsonReq(`http://localhost/api/group/${code}/items`, 'POST', {
+        member_name: 'Riya',
+        member_diet: 'nonveg',
+        dish_id: nvId,
+        quantity: 1,
+      }),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(okNvRes.status, 201);
+
+    // Veg member CAN add safe veg dish
+    const okVegRes = await groupItemPost(
+      jsonReq(`http://localhost/api/group/${code}/items`, 'POST', {
+        member_name: 'Aarav',
+        member_diet: 'veg',
+        dish_id: safeId,
+        quantity: 2,
+      }),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(okVegRes.status, 201);
+    const updated = (await okVegRes.json()).group;
+    assert.equal(updated.member_count, 2);
+    assert.equal(updated.items.length, 2);
+
+    // Remove item cleanly
+    const itemToRemove = updated.items[0].id;
+    const delRes = await groupItemDelete(
+      jsonReq(
+        `http://localhost/api/group/${code}/items?item_id=${encodeURIComponent(itemToRemove)}`,
+        'DELETE'
+      ),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(delRes.status, 200);
+    assert.equal((await delRes.json()).group.items.length, 1);
+  });
+});

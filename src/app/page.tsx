@@ -31,6 +31,7 @@ import {
 import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { McpConnectModal, ProfileAuthModal } from '@/components/Modals';
+import { AuthGate } from '@/components/AuthGate';
 import { Flip, gsap, prefersReducedMotion, ScrollTrigger, SplitText, useGSAP } from '@/lib/gsap';
 import {
   CartDTO,
@@ -134,6 +135,7 @@ function DietBadge({ type, jain }: { type: 'veg' | 'egg' | 'nonveg'; jain?: bool
 export default function TwiggyGeniePage() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<PublicUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [usuals, setUsuals] = useState<UsualOrder[]>([]);
   const [agentInfo, setAgentInfo] = useState<{ mode: string; model: string; db_dialect?: string }>({
     mode: 'mastra-live',
@@ -164,6 +166,9 @@ export default function TwiggyGeniePage() {
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
+  const speakOutRef = useRef(false);
+  const pendingVoiceReplyRef = useRef(false);
+  const sendMessageRef = useRef<(textOverride?: string) => Promise<void>>(async () => {});
   const pageRef = useRef<HTMLDivElement>(null);
   const heroTitleRef = useRef<HTMLHeadingElement>(null);
   const tabBarRef = useRef<HTMLDivElement>(null);
@@ -186,12 +191,12 @@ export default function TwiggyGeniePage() {
   // GSAP initial entrance choreography
   useGSAP(
     () => {
-      if (prefersReducedMotion()) return;
+      if (!user || prefersReducedMotion()) return;
       const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
       tl.from('[data-gsap-header]', { y: -12, opacity: 0, duration: 0.45, clearProps: 'transform,opacity' })
         .from('[data-gsap-panel]', { y: 18, opacity: 0, duration: 0.55, stagger: 0.08, clearProps: 'transform,opacity' }, '-=0.25');
     },
-    { scope: pageRef }
+    { scope: pageRef, dependencies: [Boolean(user)] }
   );
 
   // GSAP SplitText greeting + starter chips & guardrail card stagger
@@ -353,28 +358,44 @@ export default function TwiggyGeniePage() {
     }
   }
 
-  async function ensureGuestSession(): Promise<string | null> {
-    const evRes = await fetch('/api/eval/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        diet: 'veg',
-        allergens: ['peanut'],
-        city: 'Bengaluru',
-        budget: 500,
-        name: 'Guest Explorer',
-      }),
-    });
-    if (!evRes.ok) {
-      throw new Error(`Session setup failed (HTTP ${evRes.status})`);
+  async function handleLogout() {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network error while logging out
     }
-    const ev = await evRes.json();
-    const freshToken = ev.token as string;
-    localStorage.setItem(TOKEN_KEY, freshToken);
+    recognitionRef.current?.abort?.();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(SESSION_KEY);
-    setToken(freshToken);
+    setToken(null);
+    setUser(null);
+    setCart(null);
+    setOrders([]);
+    setUsuals([]);
     setSessionId(null);
-    return freshToken;
+    setMessages([]);
+    setSuggestions([]);
+    setPreviewCard(null);
+    setHvChallenge(null);
+    setProfileOpen(false);
+    setAuthChecked(true);
+  }
+
+  async function completeAuth(u: PublicUser, newToken?: string) {
+    setUser(u);
+    const activeTok = newToken ?? token;
+    if (newToken) {
+      setToken(newToken);
+      localStorage.setItem(TOKEN_KEY, newToken);
+      localStorage.removeItem(SESSION_KEY);
+      setSessionId(null);
+      setMessages([]);
+    }
+    setAuthChecked(true);
+    await Promise.all([refreshUserData(activeTok), loadRestaurants(activeTok)]);
   }
 
   async function bootSession() {
@@ -387,21 +408,23 @@ export default function TwiggyGeniePage() {
       const h = await hRes.json();
       setAgentInfo({ mode: h.agent_mode, model: h.agent_model, db_dialect: h.db_dialect });
 
-      let storedToken = localStorage.getItem(TOKEN_KEY);
-      let meOk = false;
-      if (storedToken) {
-        const meRes = await apiFetch('/api/auth/me', {}, storedToken);
-        if (meRes.ok) {
-          meOk = true;
-        } else if (meRes.status !== 401) {
-          throw new Error(`Session check failed (HTTP ${meRes.status}). Please retry.`);
-        }
+      const storedToken = localStorage.getItem(TOKEN_KEY);
+      // Verify either stored Bearer token or HttpOnly session cookie
+      const meRes = await apiFetch('/api/auth/me', {}, storedToken);
+      if (meRes.status === 401) {
+        localStorage.removeItem(TOKEN_KEY);
+        setToken(null);
+        setUser(null);
+        return;
       }
-      if (!meOk) {
-        storedToken = await ensureGuestSession();
+      if (!meRes.ok) {
+        throw new Error(`Session check failed (HTTP ${meRes.status}). Please retry.`);
       }
-      if (!storedToken) return;
+      const meJson = await meRes.json();
+      setUser(meJson.user);
+      setUsuals(meJson.usuals ?? []);
       setToken(storedToken);
+
       await Promise.all([refreshUserData(storedToken), loadRestaurants(storedToken)]);
 
       const savedSid = localStorage.getItem(SESSION_KEY);
@@ -422,57 +445,207 @@ export default function TwiggyGeniePage() {
             ? err.message
             : 'Unable to connect to Twiggy Genie.'
       );
+    } finally {
+      setAuthChecked(true);
     }
   }
 
-  // Bootstrap instant guest session or restore existing session
+  // Verify existing authenticated session or show Auth & Safety Profile gate
   useEffect(() => {
     bootSession();
+    return () => {
+      recognitionRef.current?.abort?.();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    speakOutRef.current = speakOut;
+  }, [speakOut]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
-  function speakText(text: string) {
-    if (!speakOut || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const plain = text.replace(/[*`>#]/g, '').slice(0, 320);
-    const u = new SpeechSynthesisUtterance(plain);
-    u.lang = 'en-IN';
-    u.rate = 1.05;
-    window.speechSynthesis.speak(u);
+  function cleanTextForSpeech(raw: string): string {
+    return raw
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*`>#_~]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function speakText(text: string, force = false) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (force) showToast('err', 'Text-to-speech is not supported in this browser.');
+      return;
+    }
+    const shouldSpeak = force || speakOutRef.current || pendingVoiceReplyRef.current;
+    pendingVoiceReplyRef.current = false;
+    if (!shouldSpeak) return;
+
+    const clean = cleanTextForSpeech(text).slice(0, 600);
+    if (!clean) return;
+
+    const synth = window.speechSynthesis;
+    try {
+      synth.cancel();
+      synth.resume();
+    } catch {
+      // ignore resume errors on some browsers
+    }
+
+    const voices = synth.getVoices();
+    const preferredVoice =
+      voices.find((v) => v.lang === 'en-IN') ||
+      voices.find((v) => v.lang.startsWith('en-')) ||
+      voices[0];
+
+    // Split into short sentence chunks so Chrome/Edge SpeechSynthesis never cuts off after 15s
+    const parts = clean.match(/[^.!?]+[.!?]?/g) ?? [clean];
+    const chunks: string[] = [];
+    let current = '';
+    for (const part of parts) {
+      const p = part.trim();
+      if (!p) continue;
+      if ((current + ' ' + p).length > 180 && current) {
+        chunks.push(current.trim());
+        current = p;
+      } else {
+        current = current ? `${current} ${p}` : p;
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+
+    chunks.forEach((chunk) => {
+      const u = new SpeechSynthesisUtterance(chunk);
+      u.lang = preferredVoice?.lang || 'en-IN';
+      if (preferredVoice) u.voice = preferredVoice;
+      u.rate = 1.02;
+      synth.speak(u);
+    });
+  }
+
+  function toggleVoiceOut() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      showToast('err', 'Voice output is not supported in this browser.');
+      return;
+    }
+    const next = !speakOut;
+    setSpeakOut(next);
+    speakOutRef.current = next;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    if (next) {
+      // Prime Web Speech synthesis inside user click gesture so async SSE replies speak reliably
+      try {
+        synth.resume();
+        const u = new SpeechSynthesisUtterance('Voice replies enabled.');
+        u.lang = 'en-IN';
+        u.rate = 1.05;
+        synth.speak(u);
+      } catch {
+        // fallback handled when reply completes
+      }
+      showToast('ok', 'Voice Out enabled — Genie will read replies aloud.');
+    }
   }
 
   function toggleVoice() {
     if (typeof window === 'undefined') return;
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      showToast('err', 'Voice input is supported in Chrome / Edge browsers.');
+      showToast('err', 'Voice input requires Chrome or Edge on desktop/Android.');
+      return;
+    }
+    if (!window.isSecureContext) {
+      showToast('err', 'Voice input requires HTTPS or localhost.');
       return;
     }
     if (listening) {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore stop error
+      }
       setListening(false);
       return;
     }
+    // Unlock SpeechSynthesis during mic click gesture so reply speaks back automatically
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.resume();
+      } catch {
+        // ignore
+      }
+    }
+
     const rec = new SpeechRec();
     rec.lang = 'en-IN';
-    rec.interimResults = false;
+    rec.interimResults = true;
+    rec.continuous = false;
     rec.maxAlternatives = 1;
+
+    let finalTranscript = '';
+
     rec.onresult = (e: any) => {
-      const transcript = e.results?.[0]?.[0]?.transcript ?? '';
-      if (transcript) {
-        setInput(transcript);
-        sendMessage(transcript);
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const piece = e.results[i]?.[0]?.transcript ?? '';
+        if (e.results[i]?.isFinal) {
+          finalTranscript += (finalTranscript ? ' ' : '') + piece.trim();
+        } else {
+          interim += piece;
+        }
+      }
+      const display = (finalTranscript + (interim ? ` ${interim}` : '')).trim();
+      if (display) setInput(display);
+      if (finalTranscript.trim()) {
+        const toSend = finalTranscript.trim();
+        finalTranscript = '';
+        pendingVoiceReplyRef.current = true;
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+        setListening(false);
+        sendMessageRef.current(toSend);
       }
     };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+
+    rec.onerror = (e: any) => {
+      setListening(false);
+      const code = String(e?.error ?? '');
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        showToast('err', 'Microphone permission blocked. Allow mic access in browser site settings.');
+      } else if (code === 'audio-capture') {
+        showToast('err', 'No microphone found on this device.');
+      } else if (code === 'no-speech') {
+        showToast('err', 'No speech detected — tap the mic and speak clearly.');
+      } else if (code === 'network') {
+        showToast('err', 'Browser speech recognition service unavailable (network error).');
+      } else if (code && code !== 'aborted') {
+        showToast('err', `Voice input error: ${code}`);
+      }
+    };
+
+    rec.onend = () => {
+      setListening(false);
+    };
+
     recognitionRef.current = rec;
-    setListening(true);
-    rec.start();
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      showToast('err', 'Could not start microphone. Please retry.');
+    }
   }
 
   async function sendMessage(textOverride?: string) {
@@ -495,39 +668,20 @@ export default function TwiggyGeniePage() {
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
 
     try {
-      let activeToken = token;
-      if (!activeToken) {
-        activeToken = await ensureGuestSession();
-      }
-      if (!activeToken) {
-        throw new Error('Could not initialize session.');
-      }
-
-      let activeSessionId = sessionId;
-      let res = await fetch('/api/chat', {
+      const activeToken = token;
+      const res = await fetch('/api/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeToken}`,
+          ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
         },
-        body: JSON.stringify({ message: msg, session_id: activeSessionId }),
+        body: JSON.stringify({ message: msg, session_id: sessionId }),
       });
 
-      // Auto-recover once if a stored bearer token expired or DB was reset
       if (res.status === 401) {
-        activeToken = await ensureGuestSession();
-        activeSessionId = null;
-        if (activeToken) {
-          await Promise.all([refreshUserData(activeToken), loadRestaurants(activeToken)]);
-          res = await fetch('/api/chat', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${activeToken}`,
-            },
-            body: JSON.stringify({ message: msg, session_id: activeSessionId }),
-          });
-        }
+        showToast('err', 'Session expired — please sign in again.');
+        await handleLogout();
+        return;
       }
 
       if (!res.ok || !res.body) {
@@ -637,6 +791,8 @@ export default function TwiggyGeniePage() {
     }
   }
 
+  sendMessageRef.current = sendMessage;
+
   async function openMenu(restId: string) {
     setLoadingMenu(true);
     try {
@@ -745,6 +901,29 @@ export default function TwiggyGeniePage() {
     } catch {
       showToast('err', 'Network error placing order. Please retry.');
     }
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center p-4">
+        <div className="rounded-2xl bg-white border border-[#E6DACB] px-6 py-5 shadow-xs text-center">
+          <UtensilsCrossed className="w-7 h-7 text-[#E85D04] mx-auto mb-2 animate-pulse" />
+          <p className="font-bold text-[15px] text-[#1C1613]">Checking your Twiggy Genie session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthGate
+        agentModelLabel={agentInfo.mode === 'mastra-live' ? `Mastra · ${agentInfo.model}` : undefined}
+        dbDialect={agentInfo.db_dialect}
+        onAuthenticated={(u, tok) => {
+          completeAuth(u, tok);
+        }}
+      />
+    );
   }
 
   return (
@@ -860,13 +1039,13 @@ export default function TwiggyGeniePage() {
             </div>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setSpeakOut((s) => !s)}
+                onClick={toggleVoiceOut}
                 className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer ${
                   speakOut
                     ? 'bg-[#E85D04] text-white border-[#E85D04]'
                     : 'bg-white text-[#6B5D52] border-[#E2D6C7]'
                 }`}
-                title="Read replies aloud"
+                title="Read replies aloud (also auto-speaks when you use mic)"
               >
                 {speakOut ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                 Voice Out
@@ -966,7 +1145,22 @@ export default function TwiggyGeniePage() {
                   {m.role === 'user' ? (
                     <p className="text-[13.5px] leading-relaxed">{m.content}</p>
                   ) : m.content ? (
-                    <MarkdownText content={m.content} />
+                    <div>
+                      <MarkdownText content={m.content} />
+                      {!m.streaming && (
+                        <div className="mt-1.5 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => speakText(m.content, true)}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#7D6E62] hover:text-[#E85D04] cursor-pointer"
+                            title="Listen to this reply"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            Listen
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <div className="flex items-center gap-2 text-[12.5px] text-[#7D6E62]">
                       <span className="w-2 h-2 rounded-full bg-[#E85D04] animate-bounce" />
@@ -1538,20 +1732,9 @@ export default function TwiggyGeniePage() {
         user={user}
         token={token}
         onClose={() => setProfileOpen(false)}
+        onLogout={handleLogout}
         onAuthChange={async (u, newToken) => {
-          setUser(u);
-          if (newToken) {
-            setToken(newToken);
-            localStorage.setItem(TOKEN_KEY, newToken);
-            localStorage.removeItem(SESSION_KEY);
-            setSessionId(null);
-            setMessages([]);
-            await refreshUserData(newToken);
-            await loadRestaurants(newToken);
-          } else {
-            await refreshUserData(token);
-            await loadRestaurants(token);
-          }
+          await completeAuth(u, newToken);
           if (selectedRest) openMenu(selectedRest.restaurant.id);
         }}
       />

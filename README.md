@@ -94,10 +94,10 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | `GROQ_MODEL` | No | `qwen/qwen3.8-27b` | Override Groq model ID |
 | `ORDER_STAGE_SECONDS` | No | `12` | Seconds per lifecycle stage (`DELIVERED` in `4 * ORDER_STAGE_SECONDS`) |
 
-### Test Logins & Instant Guest Session
-- Opening `/` automatically provisions an isolated demo session (`veg`, `no peanut`, `Bengaluru`, `₹500`) via `POST /api/eval/token` — usable immediately in incognito mode.
-- Click the profile pill in the header to **edit your safety profile** or **Sign Up / Log In** with your own email + password (`scrypt` salted hash).
-- You can also click **Connect MCP** in the header to copy the live `/mcp` URL, your bearer token, and ready-to-paste Claude/Cursor JSON config.
+### Sign Up, Log In & Safety Profile Onboarding
+- Opening `/` requires signing up (name, email, password, city, delivery address, diet, blocked allergens, and default budget) or logging in before accessing Genie Chat, Explore, Cart, or Orders — usable cleanly in an incognito window.
+- Once signed in, click the profile pill in the header to **edit your safety profile** or **Log Out** anytime.
+- Automated evals and MCP clients can still obtain an isolated bearer token programmatically via `POST /api/eval/token` or click **Connect MCP** inside the app to copy `/mcp` credentials.
 
 ---
 

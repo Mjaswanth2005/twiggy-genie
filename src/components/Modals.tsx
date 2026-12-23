@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { X, Copy, Check, Shield, Terminal, User, LogIn } from 'lucide-react';
+import { X, Copy, Check, Shield, Terminal, User, LogIn, LogOut } from 'lucide-react';
 import { gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
 import {
   AllergenSlug,
@@ -26,12 +26,14 @@ export function ProfileAuthModal({
   token,
   onClose,
   onAuthChange,
+  onLogout,
 }: {
   open: boolean;
   user: PublicUser | null;
   token: string | null;
   onClose: () => void;
   onAuthChange: (user: PublicUser, token?: string) => void;
+  onLogout?: () => void;
 }) {
   const [tab, setTab] = useState<'profile' | 'login' | 'signup'>('profile');
   const [name, setName] = useState(user?.name ?? '');
@@ -299,13 +301,26 @@ export function ProfileAuthModal({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full py-2.5 rounded-xl bg-[#E85D04] hover:bg-[#D04F00] text-white font-semibold text-[13.5px] transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                {busy ? 'Saving...' : 'Save Safety Profile'}
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="flex-1 py-2.5 rounded-xl bg-[#E85D04] hover:bg-[#D04F00] text-white font-semibold text-[13.5px] transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {busy ? 'Saving...' : 'Save Safety Profile'}
+                </button>
+                {onLogout && user && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onLogout}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-semibold text-[13px] transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Log Out
+                  </button>
+                )}
+              </div>
             </form>
           ) : (
             <form onSubmit={(e) => handleAuth(tab, e)} className="space-y-3">

@@ -67,9 +67,7 @@ export function getOrderedLlmTargets(): LlmTarget[] {
         modelId,
         displayName: `groq/${modelId}`,
         modelConfig: {
-          providerId: 'groq',
-          modelId,
-          url: 'https://api.groq.com/openai/v1',
+          id: `groq/${modelId}`,
           apiKey,
         },
       });

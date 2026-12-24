@@ -1,4 +1,4 @@
-export type Diet = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
+export type Diet = 'veg' | 'nonveg';
 export type VegType = 'veg' | 'egg' | 'nonveg';
 export type AllergenSlug =
   | 'peanut'
@@ -39,9 +39,7 @@ export const SUPPORTED_CITIES = [
   'Bengaluru',
   'Mumbai',
   'Delhi',
-  'Hyderabad',
   'Chennai',
-  'Pune',
 ] as const;
 
 export type SupportedCity = (typeof SUPPORTED_CITIES)[number];
@@ -50,9 +48,7 @@ export const CITY_CENTERS: Record<SupportedCity, { lat: number; lng: number; def
   Bengaluru: { lat: 12.9716, lng: 77.5946, defaultAddress: '100 Feet Road, Indiranagar, Bengaluru' },
   Mumbai: { lat: 19.076, lng: 72.8777, defaultAddress: 'Linking Road, Bandra West, Mumbai' },
   Delhi: { lat: 28.6139, lng: 77.209, defaultAddress: 'Connaught Place, New Delhi' },
-  Hyderabad: { lat: 17.385, lng: 78.4867, defaultAddress: 'Road No. 12, Banjara Hills, Hyderabad' },
   Chennai: { lat: 13.0827, lng: 80.2707, defaultAddress: 'T. Nagar, Chennai' },
-  Pune: { lat: 18.5204, lng: 73.8567, defaultAddress: 'FC Road, Shivajinagar, Pune' },
 };
 
 export interface AuthUser {
@@ -274,6 +270,7 @@ export function normalizeCity(input?: string | null): SupportedCity {
   const aliases: Record<string, SupportedCity> = {
     bengaluru: 'Bengaluru',
     bangalore: 'Bengaluru',
+    bengalure: 'Bengaluru',
     blr: 'Bengaluru',
     mumbai: 'Mumbai',
     bombay: 'Mumbai',
@@ -282,14 +279,9 @@ export function normalizeCity(input?: string | null): SupportedCity {
     'new delhi': 'Delhi',
     ncr: 'Delhi',
     del: 'Delhi',
-    hyderabad: 'Hyderabad',
-    hyd: 'Hyderabad',
     chennai: 'Chennai',
     madras: 'Chennai',
     maa: 'Chennai',
-    pune: 'Pune',
-    poona: 'Pune',
-    pnq: 'Pune',
   };
   return aliases[raw] ?? 'Bengaluru';
 }
@@ -297,11 +289,9 @@ export function normalizeCity(input?: string | null): SupportedCity {
 export function isSupportedCity(input: string): boolean {
   const raw = input.trim().toLowerCase();
   return [
-    'bengaluru', 'bangalore', 'blr',
+    'bengaluru', 'bangalore', 'bengalure', 'blr',
     'mumbai', 'bombay', 'bom',
     'delhi', 'new delhi', 'ncr', 'del',
-    'hyderabad', 'hyd',
     'chennai', 'madras', 'maa',
-    'pune', 'poona', 'pnq',
   ].includes(raw);
 }

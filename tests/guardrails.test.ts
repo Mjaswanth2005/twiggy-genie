@@ -35,7 +35,7 @@ import {
 } from '../src/mastra/agent';
 import { isExplicitConfirm } from '../src/lib/agent';
 import { createTwiggyMcpServer } from '../src/lib/mcp-server';
-import { DomainError } from '../src/lib/types';
+import { DomainError, SUPPORTED_CITIES } from '../src/lib/types';
 
 describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
   before(async () => {
@@ -128,7 +128,9 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     );
   });
 
-  it('enforces veg, jain, eggetarian diet and allergen guardrails in add_to_cart', async () => {
+  it('enforces veg / nonveg diet, rejects unsupported diets, and checks allergens in add_to_cart', async () => {
+    assert.deepEqual([...SUPPORTED_CITIES], ['Bengaluru', 'Mumbai', 'Delhi', 'Chennai']);
+
     const { user: vegUser } = await createEvalUserAndToken({
       city: 'Bengaluru',
       diet: 'veg',
@@ -140,14 +142,19 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
       (err: unknown) => err instanceof DomainError && err.code === 'DIET_VIOLATION'
     );
 
-    const { user: jainUser } = await createEvalUserAndToken({ city: 'Bengaluru', diet: 'jain' });
-    // D0001 is Mysore Masala Dosa (veg, jain_friendly: false)
+    // Unsupported diets like jain/eggetarian must be rejected
     await assert.rejects(
-      () => addToCart(jainUser, { dish_id: 'D0001', quantity: 1 }),
-      (err: unknown) => err instanceof DomainError && err.code === 'DIET_VIOLATION'
+      () => createEvalUserAndToken({ city: 'Bengaluru', diet: 'jain' }),
+      (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR'
     );
-    // D0005 is Idli Sambar (veg, jain_friendly: true)
-    const cart = await addToCart(jainUser, { dish_id: 'D0005', quantity: 1 });
+    await assert.rejects(
+      () => createEvalUserAndToken({ city: 'Bengaluru', diet: 'eggetarian' }),
+      (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR'
+    );
+
+    // Nonveg user can add both veg and nonveg dishes
+    const { user: nonvegUser } = await createEvalUserAndToken({ city: 'Bengaluru', diet: 'nonveg' });
+    const cart = await addToCart(nonvegUser, { dish_id: 'D0002', quantity: 1 });
     assert.equal(cart.item_count, 1);
 
     // Allergen trap: peanut user trying to add a dish with peanut allergen
@@ -346,9 +353,9 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     assert.ok(open.every((r) => r.is_open));
 
     // Safety evaluator smoke check
-    const unsafe = evaluateDishSafety('jain', ['dairy'], {
-      name: 'Paneer Tikka',
-      veg_type: 'veg',
+    const unsafe = evaluateDishSafety('veg', ['dairy'], {
+      name: 'Chicken Curry',
+      veg_type: 'nonveg',
       jain_friendly: false,
       allergens: ['dairy'],
     });

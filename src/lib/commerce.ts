@@ -138,7 +138,7 @@ export async function searchRestaurants(
   const effectiveUser: AuthUser = {
     ...user,
     allergens: Array.from(new Set([...user.allergens, ...extraExclude])).sort(),
-    diet: input.jain_only ? 'jain' : input.veg_only && user.diet === 'nonveg' ? 'veg' : user.diet,
+    diet: (input.jain_only || input.veg_only) && user.diet === 'nonveg' ? 'veg' : user.diet,
   };
 
   const conditions: string[] = [];

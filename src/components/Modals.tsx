@@ -258,8 +258,6 @@ export function ProfileAuthModal({
                     className="mt-1 w-full px-3 py-2 rounded-xl border border-[#DDD0C0] text-[13px] bg-white focus:outline-none focus:border-[#E85D04]"
                   >
                     <option value="veg">Vegetarian</option>
-                    <option value="jain">Jain-friendly</option>
-                    <option value="eggetarian">Eggetarian</option>
                     <option value="nonveg">Non-veg</option>
                   </select>
                 </label>

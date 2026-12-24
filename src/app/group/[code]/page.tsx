@@ -42,6 +42,7 @@ export default function GroupOrderPage() {
   const [memberAllergens, setMemberAllergens] = useState<AllergenSlug[]>([]);
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [checkingOut, setCheckingOut] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -141,6 +142,31 @@ export default function GroupOrderPage() {
       setGroup(json.group);
     } catch {
       showToast('err', 'Network error removing item.');
+    }
+  }
+
+  async function handleHostCheckout() {
+    setCheckingOut(true);
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('twiggy_token') : null;
+      const res = await fetch(`/api/group/${code}/checkout`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error ?? 'Only the signed-in host can send this basket to checkout.');
+        return;
+      }
+      setGroup(json.group);
+      showToast('ok', 'Group items imported into your cart! Returning to Genie to preview & place.');
+      setTimeout(() => {
+        if (typeof window !== 'undefined') window.location.href = '/';
+      }, 900);
+    } catch {
+      showToast('err', 'Network error checking out group order.');
+    } finally {
+      setCheckingOut(false);
     }
   }
 
@@ -267,8 +293,6 @@ export default function GroupOrderPage() {
                       className="mt-1 w-full px-3 py-2 rounded-xl border border-[#DDD0C0] text-[13px] bg-white focus:outline-none focus:border-[#E85D04]"
                     >
                       <option value="veg">Vegetarian</option>
-                      <option value="jain">Jain-friendly</option>
-                      <option value="eggetarian">Eggetarian</option>
                       <option value="nonveg">Non-veg</option>
                     </select>
                   </label>
@@ -396,6 +420,26 @@ export default function GroupOrderPage() {
                   <span className="font-semibold text-[13px] text-[#5C4E44]">Group Subtotal</span>
                   <span className="font-extrabold text-[18px] text-[#1C1613]">₹{group.subtotal}</span>
                 </div>
+
+                {group.items.length > 0 && group.status === 'OPEN' && (
+                  <button
+                    type="button"
+                    disabled={checkingOut}
+                    onClick={handleHostCheckout}
+                    className="w-full py-2.5 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white font-bold text-[13.5px] transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {checkingOut ? 'Importing to Host Cart...' : 'Import to Host Cart & Checkout'}
+                  </button>
+                )}
+
+                {group.status === 'LOCKED' && (
+                  <Link
+                    href="/"
+                    className="block w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[13.5px] text-center"
+                  >
+                    Locked — Open Cart on Genie to Confirm Order
+                  </Link>
+                )}
 
                 <p className="text-[11.5px] text-[#6B5D52] leading-snug">
                   Per-member guardrails are enforced on the server: every friend&apos;s dish is checked

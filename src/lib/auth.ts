@@ -102,7 +102,7 @@ export async function signupUser(input: {
   }
   const diet = input.diet ? normalizeDiet(input.diet) : 'veg';
   if (!diet) {
-    throw new DomainError('VALIDATION_ERROR', 'Diet must be one of veg, jain, eggetarian, nonveg.', 400);
+    throw new DomainError('VALIDATION_ERROR', 'Diet must be one of veg, nonveg.', 400);
   }
   const budget = input.budget ?? 500;
   if (!Number.isFinite(budget) || budget < 0) {
@@ -177,7 +177,7 @@ export async function createEvalUserAndToken(input: {
   const db = await getDb();
   const diet = input.diet !== undefined ? normalizeDiet(input.diet) : 'nonveg';
   if (!diet) {
-    throw new DomainError('VALIDATION_ERROR', 'diet must be one of: veg, jain, eggetarian, nonveg.', 400);
+    throw new DomainError('VALIDATION_ERROR', 'diet must be one of: veg, nonveg.', 400);
   }
   const budget = input.budget === undefined ? 500 : Number(input.budget);
   if (!Number.isFinite(budget) || budget < 0) {
@@ -240,7 +240,7 @@ export async function updateUserProfile(
   const center = CITY_CENTERS[city];
   const diet = patch.diet !== undefined ? normalizeDiet(patch.diet) : current.diet;
   if (!diet) {
-    throw new DomainError('VALIDATION_ERROR', 'diet must be veg, jain, eggetarian, or nonveg.', 400);
+    throw new DomainError('VALIDATION_ERROR', 'diet must be veg or nonveg.', 400);
   }
   const allergens =
     patch.allergens !== undefined ? canonicalizeAllergensStrict(patch.allergens) : current.allergens;

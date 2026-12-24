@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
+import { addToCart, clearCart } from './commerce';
 import { getDb } from './db';
 import { canonicalizeAllergens, canonicalizeAllergensStrict, evaluateDishSafety, normalizeDiet } from './guardrails';
 import { sanitizeVendorShort } from './sanitize';
-import { AllergenSlug, AuthUser, Diet, DomainError, VegType } from './types';
+import { AllergenSlug, AuthUser, CartDTO, Diet, DomainError, VegType } from './types';
 
 const GROUP_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
@@ -149,7 +150,7 @@ export async function addGroupOrderItem(
   }
   const diet = input.member_diet ? normalizeDiet(input.member_diet) : 'veg';
   if (!diet) {
-    throw new DomainError('VALIDATION_ERROR', 'member_diet must be veg, jain, eggetarian, or nonveg.', 400);
+    throw new DomainError('VALIDATION_ERROR', 'member_diet must be veg or nonveg.', 400);
   }
   const allergens = canonicalizeAllergensStrict(input.member_allergens ?? []);
   const quantity = input.quantity ?? 1;
@@ -251,4 +252,50 @@ export async function removeGroupOrderItem(
     args: [itemId, code],
   });
   return getGroupOrder(code);
+}
+
+/**
+ * Import all group order items into the host's cart and lock the group order
+ * so the host can preview and place the combined order cleanly.
+ */
+export async function checkoutGroupOrderToHostCart(
+  host: AuthUser,
+  codeRaw: string
+): Promise<{ group: GroupOrderDTO; cart: CartDTO }> {
+  const db = await getDb();
+  const code = codeRaw.trim().toUpperCase();
+  const group = await getGroupOrder(code);
+
+  if (group.host_user_id !== host.id) {
+    throw new DomainError('UNAUTHORIZED', 'Only the group order host can check out this basket.', 403);
+  }
+  if (group.status !== 'OPEN') {
+    throw new DomainError('CONFLICT', `Group order ${code} is already ${group.status}.`, 409);
+  }
+  if (group.items.length === 0) {
+    throw new DomainError('CART_EMPTY', 'Add at least one item to the group order before checking out.', 400);
+  }
+  if (!group.restaurant_is_open) {
+    throw new DomainError('RESTAURANT_CLOSED', `${group.restaurant_name} is currently closed.`, 409);
+  }
+
+  // Merge quantities by dish_id and load into host cart
+  const qtyByDish = new Map<string, number>();
+  for (const item of group.items) {
+    qtyByDish.set(item.dish_id, (qtyByDish.get(item.dish_id) ?? 0) + item.quantity);
+  }
+
+  await clearCart(host);
+  let cart: CartDTO | null = null;
+  for (const [dish_id, quantity] of qtyByDish.entries()) {
+    cart = await addToCart(host, { dish_id, quantity, action: 'add', replace_restaurant: true });
+  }
+
+  await db.execute({
+    sql: `UPDATE group_orders SET status = 'LOCKED' WHERE code = ? AND host_user_id = ?`,
+    args: [code, host.id],
+  });
+
+  const updatedGroup = await getGroupOrder(code);
+  return { group: updatedGroup, cart: cart! };
 }

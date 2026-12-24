@@ -196,7 +196,7 @@ export function createTwiggyMcpServer(user: AuthUser): McpServer {
       outputSchema: {
         user_profile: z.object({
           city: z.string(),
-          diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
+          diet: z.enum(['veg', 'nonveg']),
           allergens: z.array(z.string()),
           budget: z.number(),
         }),

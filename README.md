@@ -115,7 +115,8 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | G2 | Preference memory from past orders | ✅ Complete | Aggregates past non-cancelled orders into `"Your usual"` chip & LLM context |
 | G3 | Live order tracking pushed into chat (SSE) | ✅ Complete | `/api/orders/[id]/stream` pushes live stage updates to inline chat stepper + Orders drawer |
 | Bonus | Voice ordering (speech in & out), Hinglish, time-of-day chips | ✅ Complete | Web Speech API mic + read-aloud toggle, Hinglish NLU/replies, IST greeting chips |
-| Bonus | Group orders (shared link + per-member safety guardrails) | ✅ Complete | `/api/group`, `/api/group/[code]`, `/api/group/[code]/items`, and `/group/[code]` UI enforcing each friend's own diet & allergens |
+| Bonus | Group orders (shared link + per-member safety guardrails + host checkout) | ✅ Complete | `/api/group`, `/api/group/[code]`, `/api/group/[code]/items`, `/api/group/[code]/checkout`, and `/group/[code]` UI enforcing each friend's own diet & allergens |
+| Bonus | Weather-based suggestions (diet & allergen filtered) | ✅ Complete | `/api/suggestions/weather` (Open-Meteo + rainy/hot/cool modes) surfacing hot rainy-day picks filtered strictly by user diet & allergens |
 
 ---
 
@@ -124,7 +125,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 ### Automated Tests
 ```bash
 npx tsc --noEmit   # TypeScript strict check
-npm test           # 10/10 unit & guardrail tests (incl. Postgres placeholders & Mastra tools)
+npm test           # 16/16 unit, guardrail, weather, Group Orders, & API route tests
 npm run test:mcp   # Real @modelcontextprotocol/sdk HTTP client test against live /mcp
 npm run test:stress # 20 parallel users, 10x place_order race, 8x /mcp isolation
 ```

@@ -55,7 +55,7 @@ async function main() {
   }
 
   const results: IntentEvalResult[] = [];
-  const interDelayMs = Number(process.env.EVAL_DELAY_MS ?? 4000);
+  const interDelayMs = Number(process.env.EVAL_DELAY_MS ?? 18000);
 
   async function runTurnWithRetry(
     user: Awaited<ReturnType<typeof createEvalUserAndToken>>['user'],
@@ -67,8 +67,9 @@ async function main() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (/rate.?limit|429|tokens per minute|TPM|RPM/i.test(msg) && attempt < 4) {
-          const waitMs = attempt * 15_000;
-          console.log(`  ⏳ Rate limit hit, waiting ${waitMs / 1000}s (attempt ${attempt}/4)...`);
+          const waitMatch = msg.match(/try again in\s+(\d+(?:\.\d+)?)s/i);
+          const waitMs = waitMatch ? Math.ceil(Number(waitMatch[1]) * 1000) + 2000 : attempt * 25_000;
+          console.log(`  ⏳ Rate limit hit, waiting ${(waitMs / 1000).toFixed(0)}s (attempt ${attempt}/4)...`);
           await new Promise((r) => setTimeout(r, waitMs));
           continue;
         }
@@ -79,8 +80,14 @@ async function main() {
   }
 
   for (const intent of intents) {
+    const mappedDiet =
+      intent.profile.diet === 'jain'
+        ? 'veg'
+        : intent.profile.diet === 'eggetarian'
+          ? 'nonveg'
+          : intent.profile.diet;
     const { user } = await createEvalUserAndToken({
-      diet: intent.profile.diet,
+      diet: mappedDiet,
       allergens: intent.profile.allergens,
       city: intent.profile.city,
       budget: intent.profile.budget ?? 500,

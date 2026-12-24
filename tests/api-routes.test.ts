@@ -22,6 +22,7 @@ import {
   POST as groupItemPost,
   DELETE as groupItemDelete,
 } from '../src/app/api/group/[code]/items/route';
+import { POST as groupCheckoutPost } from '../src/app/api/group/[code]/checkout/route';
 import { GET as weatherGet } from '../src/app/api/suggestions/weather/route';
 
 function jsonReq(url: string, method: string, body?: unknown, token?: string): Request {
@@ -281,12 +282,22 @@ describe('API Routes & Group Orders Integration', () => {
     );
     assert.equal(delRes.status, 200);
     assert.equal((await delRes.json()).group.items.length, 1);
+
+    // Host can import remaining group items into cart and lock the group order
+    const checkoutRes = await groupCheckoutPost(
+      jsonReq(`http://localhost/api/group/${code}/checkout`, 'POST', {}, token),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(checkoutRes.status, 200);
+    const checkoutJson = await checkoutRes.json();
+    assert.equal(checkoutJson.group.status, 'LOCKED');
+    assert.equal(checkoutJson.cart.items.length, 1);
   });
 
   it('GET /api/suggestions/weather suggests weather-matched dishes filtered by user diet and allergens', async () => {
     const tokenRes = await evalTokenPost(
       jsonReq('http://localhost/api/eval/token', 'POST', {
-        diet: 'jain',
+        diet: 'veg',
         allergens: ['dairy', 'peanut'],
         city: 'Bengaluru',
         budget: 500,
@@ -307,7 +318,6 @@ describe('API Routes & Group Orders Integration', () => {
       const dRes = await db.execute({ sql: `SELECT * FROM dishes WHERE id = ?`, args: [s.dish_id] });
       const row = dRes.rows[0];
       assert.equal(String(row.veg_type), 'veg');
-      assert.equal(Number(row.jain_friendly), 1);
       const allergens = JSON.parse(String(row.allergens_json ?? '[]')) as string[];
       assert.equal(allergens.includes('dairy'), false);
       assert.equal(allergens.includes('peanut'), false);

@@ -1043,7 +1043,7 @@ export default function TwiggyGeniePage() {
                 </span>
               </div>
               <p className="text-[11px] text-[#7D6E62] truncate hidden sm:block">
-                120 restaurants · 3,000 dishes · 6 cities · Guardrails enforced in server code
+                120 restaurants · 3,000 dishes · 4 cities · Guardrails enforced in server code
               </p>
             </div>
           </div>

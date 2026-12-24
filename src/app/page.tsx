@@ -32,7 +32,7 @@ import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { McpConnectModal, ProfileAuthModal } from '@/components/Modals';
 import { AuthGate } from '@/components/AuthGate';
-import { Flip, gsap, prefersReducedMotion, ScrollTrigger, SplitText, useGSAP } from '@/lib/gsap';
+import { Flip, gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
 import {
   CartDTO,
   DishDTO,
@@ -202,44 +202,38 @@ export default function TwiggyGeniePage() {
     { scope: pageRef, dependencies: [Boolean(user)] }
   );
 
-  // GSAP SplitText greeting + starter chips & guardrail card stagger
+  // GSAP greeting + starter chips & guardrail card stagger (GPU-composited to avoid forced reflow)
   useGSAP(
     () => {
       if (messages.length > 0 || prefersReducedMotion()) return;
-      let split: SplitText | null = null;
       if (heroTitleRef.current) {
-        split = new SplitText(heroTitleRef.current, { type: 'words' });
-        gsap.from(split.words, {
-          y: 18,
+        gsap.from(heroTitleRef.current, {
+          y: 12,
           opacity: 0,
-          duration: 0.5,
-          stagger: 0.045,
-          ease: 'power3.out',
+          duration: 0.38,
+          ease: 'power2.out',
           clearProps: 'transform,opacity',
         });
       }
       gsap.from('[data-gsap-chip]', {
-        scale: 0.9,
-        y: 10,
+        scale: 0.95,
+        y: 8,
         opacity: 0,
-        duration: 0.4,
-        stagger: 0.04,
-        delay: 0.12,
-        ease: 'back.out(1.4)',
-        clearProps: 'transform,opacity',
-      });
-      gsap.from('[data-gsap-badge]', {
-        y: 14,
-        opacity: 0,
-        duration: 0.45,
-        stagger: 0.06,
-        delay: 0.22,
+        duration: 0.32,
+        stagger: 0.03,
+        delay: 0.06,
         ease: 'power2.out',
         clearProps: 'transform,opacity',
       });
-      return () => {
-        split?.revert();
-      };
+      gsap.from('[data-gsap-badge]', {
+        y: 10,
+        opacity: 0,
+        duration: 0.35,
+        stagger: 0.05,
+        delay: 0.12,
+        ease: 'power2.out',
+        clearProps: 'transform,opacity',
+      });
     },
     { scope: pageRef, dependencies: [messages.length === 0] }
   );
@@ -249,7 +243,7 @@ export default function TwiggyGeniePage() {
     () => {
       if (prevTabFlipState.current && !prefersReducedMotion()) {
         Flip.from(prevTabFlipState.current, {
-          duration: 0.32,
+          duration: 0.28,
           ease: 'power2.inOut',
           absolute: false,
         });
@@ -260,10 +254,9 @@ export default function TwiggyGeniePage() {
         if (cards.length > 0) {
           gsap.fromTo(
             cards,
-            { y: 12, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.35, stagger: 0.03, ease: 'power2.out', clearProps: 'transform,opacity' }
+            { y: 10, opacity: 0 },
+            { y: 0, opacity: 1, duration: 0.3, stagger: 0.025, ease: 'power2.out', clearProps: 'transform,opacity' }
           );
-          ScrollTrigger.refresh();
         }
       }
     },
@@ -406,17 +399,23 @@ export default function TwiggyGeniePage() {
 
   async function bootSession() {
     setConnError(null);
-    try {
-      const hRes = await fetch('/api/health');
-      if (!hRes.ok) {
-        throw new Error(`Server health check returned HTTP ${hRes.status}`);
-      }
-      const h = await hRes.json();
-      setAgentInfo({ mode: h.agent_mode, model: h.agent_model, db_dialect: h.db_dialect });
+    const storedToken = localStorage.getItem(TOKEN_KEY);
+    // Paint AuthGate immediately for new visitors instead of blocking FCP/Speed Index on network RTT
+    if (!storedToken) {
+      setAuthChecked(true);
+    }
 
-      const storedToken = localStorage.getItem(TOKEN_KEY);
-      // Verify either stored Bearer token or HttpOnly session cookie
-      const meRes = await apiFetch('/api/auth/me', {}, storedToken);
+    try {
+      const [hRes, meRes] = await Promise.all([
+        fetch('/api/health'),
+        apiFetch('/api/auth/me', {}, storedToken),
+      ]);
+
+      if (hRes.ok) {
+        const h = await hRes.json();
+        setAgentInfo({ mode: h.agent_mode, model: h.agent_model, db_dialect: h.db_dialect });
+      }
+
       if (meRes.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
         setToken(null);
@@ -438,8 +437,10 @@ export default function TwiggyGeniePage() {
       setUser(meJson.user);
       setUsuals(meJson.usuals ?? []);
       setToken(storedToken);
+      setAuthChecked(true);
 
-      await Promise.all([refreshUserData(storedToken), loadRestaurants(storedToken)]);
+      // Load cart, orders, restaurants, and chat history without delaying initial paint
+      void Promise.all([refreshUserData(storedToken), loadRestaurants(storedToken)]);
 
       const savedSid = localStorage.getItem(SESSION_KEY);
       if (savedSid) {
@@ -1004,7 +1005,7 @@ export default function TwiggyGeniePage() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-[17px] tracking-tight text-[#1C1613]">
-                  Twiggy <span className="text-[#E85D04]">Genie</span>
+                  Twiggy <span className="text-[#C2410C]">Genie</span>
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#1C1613] text-[#FFAD70]">
                   MCP /mcp
@@ -1364,7 +1365,7 @@ export default function TwiggyGeniePage() {
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="px-4 h-10 rounded-xl bg-[#E85D04] hover:bg-[#D04F00] text-white font-semibold text-[13px] inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer"
+              className="px-4 h-10 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white font-semibold text-[13px] inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">Send</span>
@@ -1378,7 +1379,7 @@ export default function TwiggyGeniePage() {
             <button
               onClick={() => switchRightTab('cart')}
               className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'cart' ? 'text-[#E85D04]' : 'text-[#6B5D52]'
+                rightTab === 'cart' ? 'text-[#C2410C]' : 'text-[#5C4E44]'
               }`}
             >
               {rightTab === 'cart' && (
@@ -1392,7 +1393,7 @@ export default function TwiggyGeniePage() {
             <button
               onClick={() => switchRightTab('explore')}
               className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'explore' ? 'text-[#E85D04]' : 'text-[#6B5D52]'
+                rightTab === 'explore' ? 'text-[#C2410C]' : 'text-[#5C4E44]'
               }`}
             >
               {rightTab === 'explore' && (
@@ -1406,7 +1407,7 @@ export default function TwiggyGeniePage() {
             <button
               onClick={() => switchRightTab('orders')}
               className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'orders' ? 'text-[#E85D04]' : 'text-[#6B5D52]'
+                rightTab === 'orders' ? 'text-[#C2410C]' : 'text-[#5C4E44]'
               }`}
             >
               {rightTab === 'orders' && (

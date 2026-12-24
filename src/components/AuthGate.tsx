@@ -126,13 +126,13 @@ export function AuthGate({
       <header className="border-b border-[#E8DFD3] bg-[#FAF7F2]/92 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#E85D04] text-white flex items-center justify-center shadow-sm">
+            <div className="w-9 h-9 rounded-xl bg-[#C2410C] text-white flex items-center justify-center shadow-sm">
               <UtensilsCrossed className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-[17px] tracking-tight text-[#1C1613]">
-                  Twiggy <span className="text-[#E85D04]">Genie</span>
+                  Twiggy <span className="text-[#C2410C]">Genie</span>
                 </span>
                 {agentModelLabel && (
                   <span className="hidden sm:inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EFE6DA] text-[#5C4E44]">
@@ -155,7 +155,7 @@ export function AuthGate({
           className="w-full max-w-xl bg-white border border-[#E6DACB] rounded-2xl shadow-lg overflow-hidden"
         >
           <div className="px-6 py-5 bg-[#FCF9F4] border-b border-[#EFE6DA]">
-            <div className="flex items-center gap-2 text-[#E85D04] text-[12px] font-bold uppercase tracking-wide mb-1">
+            <div className="flex items-center gap-2 text-[#C2410C] text-[12px] font-bold uppercase tracking-wide mb-1">
               <Shield className="w-4 h-4" />
               Step 1 Required Before Ordering
             </div>
@@ -178,7 +178,7 @@ export function AuthGate({
                 }}
                 className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[13px] font-bold transition-colors cursor-pointer ${
                   mode === 'signup'
-                    ? 'bg-white text-[#E85D04] shadow-xs'
+                    ? 'bg-white text-[#C2410C] shadow-xs'
                     : 'text-[#5C4E44] hover:text-[#1C1613]'
                 }`}
               >
@@ -193,7 +193,7 @@ export function AuthGate({
                 }}
                 className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[13px] font-bold transition-colors cursor-pointer ${
                   mode === 'login'
-                    ? 'bg-white text-[#E85D04] shadow-xs'
+                    ? 'bg-white text-[#C2410C] shadow-xs'
                     : 'text-[#5C4E44] hover:text-[#1C1613]'
                 }`}
               >
@@ -341,7 +341,7 @@ export function AuthGate({
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-3 rounded-xl bg-[#E85D04] hover:bg-[#D04F00] text-white font-bold text-[14px] flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+              className="w-full py-3 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white font-bold text-[14px] flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
               {busy

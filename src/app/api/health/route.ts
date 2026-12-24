@@ -22,5 +22,6 @@ export async function GET() {
     agent_framework: llm.provider,
     agent_mode: llm.configured ? 'mastra-live' : 'mastra-missing-key',
     agent_model: llm.model,
+    agent_providers: llm.providers,
   });
 }

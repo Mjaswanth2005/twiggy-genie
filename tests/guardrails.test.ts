@@ -25,7 +25,14 @@ import {
 import { sanitizeVendorText } from '../src/lib/sanitize';
 import { canonicalizeAllergens, evaluateDishSafety, inferDishAllergensFromName } from '../src/lib/guardrails';
 import { createTwiggyMastraTools } from '../src/mastra/tools';
-import { getMastraModelId } from '../src/mastra/agent';
+import {
+  getMastraModelId,
+  getOrderedLlmTargets,
+  isFailoverError,
+  isTargetOnCooldown,
+  markTargetCooldown,
+  resetLlmCooldownsForTests,
+} from '../src/mastra/agent';
 import { isExplicitConfirm } from '../src/lib/agent';
 import { createTwiggyMcpServer } from '../src/lib/mcp-server';
 import { DomainError } from '../src/lib/types';
@@ -413,6 +420,49 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     for (const name of toolNames) {
       assert.ok(mcpServer._registeredTools[name].inputSchema, `Missing inputSchema on ${name}`);
       assert.ok(mcpServer._registeredTools[name].outputSchema, `Missing outputSchema on ${name}`);
+    }
+
+    // 6. Ordered multi-provider LLM failover chain (Groq -> NVIDIA NIM -> Nebius Token Factory)
+    const prevGroq = process.env.GROQ_API_KEY;
+    const prevNim = process.env.NVIDIA_NIM_API_KEY;
+    const prevNebius = process.env.NEBIUS_API_KEY;
+    try {
+      resetLlmCooldownsForTests();
+      process.env.GROQ_API_KEY = 'gsk_test_1';
+      process.env.NVIDIA_NIM_API_KEY = 'nvapi_test_1';
+      process.env.NEBIUS_API_KEY = 'nebius_test_1';
+
+      const targets = getOrderedLlmTargets();
+      assert.ok(targets.some((t) => t.provider === 'groq'));
+      assert.ok(targets.some((t) => t.provider === 'nvidia-nim' && t.modelConfig.url === 'https://integrate.api.nvidia.com/v1'));
+      assert.ok(targets.some((t) => t.provider === 'nebius' && t.modelConfig.url === 'https://api.tokenfactory.nebius.com/v1'));
+
+      const firstGroqIdx = targets.findIndex((t) => t.provider === 'groq');
+      const firstNimIdx = targets.findIndex((t) => t.provider === 'nvidia-nim');
+      const firstNebiusIdx = targets.findIndex((t) => t.provider === 'nebius');
+      assert.ok(firstGroqIdx < firstNimIdx && firstNimIdx < firstNebiusIdx);
+
+      // Cooldown skips exhausted Groq targets and activates NVIDIA NIM cleanly
+      assert.equal(isFailoverError('HTTP 429 rate_limit_exceeded: TPD limit reached'), true);
+      for (const t of targets.filter((x) => x.provider === 'groq')) {
+        markTargetCooldown(t.cacheKey, 'HTTP 429 rate_limit_exceeded');
+        assert.equal(isTargetOnCooldown(t.cacheKey), true);
+      }
+      assert.ok(getMastraModelId().startsWith('nvidia-nim/'));
+
+      // Cooldown all NVIDIA NIM targets -> falls over cleanly to Nebius
+      for (const t of targets.filter((x) => x.provider === 'nvidia-nim')) {
+        markTargetCooldown(t.cacheKey, 'insufficient_quota');
+      }
+      assert.ok(getMastraModelId().startsWith('nebius/'));
+    } finally {
+      resetLlmCooldownsForTests();
+      if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = prevGroq;
+      if (prevNim === undefined) delete process.env.NVIDIA_NIM_API_KEY;
+      else process.env.NVIDIA_NIM_API_KEY = prevNim;
+      if (prevNebius === undefined) delete process.env.NEBIUS_API_KEY;
+      else process.env.NEBIUS_API_KEY = prevNebius;
     }
   });
 });

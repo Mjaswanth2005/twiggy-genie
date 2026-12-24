@@ -12,7 +12,15 @@ import {
 } from './commerce';
 import { getDb } from './db';
 import { getCityWeather } from './weather';
-import { createGenieAgent, getMastraModelId } from '@/mastra/agent';
+import {
+  createGenieAgent,
+  getMastraModelId,
+  getOrderedLlmTargets,
+  isFailoverError,
+  isTargetOnCooldown,
+  markTargetCooldown,
+  type LlmTarget,
+} from '@/mastra/agent';
 import {
   AuthUser,
   CartDTO,
@@ -67,16 +75,22 @@ interface ChatSessionState {
   };
 }
 
-export function resolveLlmConfig(): { provider: string; model: string; configured: boolean } {
-  const model = getMastraModelId();
-  const configured = Boolean(
-    process.env.GROQ_API_KEY?.trim() ||
-      process.env.GEMINI_API_KEY?.trim() ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
-      process.env.OPENAI_API_KEY?.trim() ||
-      process.env.OPENROUTER_API_KEY?.trim()
-  );
-  return { provider: 'mastra', model, configured };
+export function resolveLlmConfig(): {
+  provider: string;
+  model: string;
+  configured: boolean;
+  providers: string[];
+  total_targets: number;
+} {
+  const targets = getOrderedLlmTargets();
+  const providers = Array.from(new Set(targets.map((t) => t.provider)));
+  return {
+    provider: 'mastra',
+    model: getMastraModelId(),
+    configured: targets.length > 0,
+    providers,
+    total_targets: targets.length,
+  };
 }
 
 export async function getOrCreateChatSession(
@@ -622,55 +636,93 @@ export async function runGenieTurn(
     messages.push({ role: 'user', content: userText });
   }
 
-  const agent = createGenieAgent(instructions, invokeTool);
-  const modelId = getMastraModelId();
+  const allTargets = getOrderedLlmTargets();
+  if (allTargets.length === 0) {
+    throw new Error(
+      'No LLM API key configured. Set GROQ_API_KEY, NVIDIA_NIM_API_KEY, or NEBIUS_API_KEY in your environment.'
+    );
+  }
+  const healthyTargets = allTargets.filter((t) => !isTargetOnCooldown(t.cacheKey));
+  const candidates: LlmTarget[] = healthyTargets.length > 0 ? healthyTargets : allTargets;
 
   let reply = '';
   let totalCostUsd = 0;
+  let usedModelName = candidates[0].displayName;
+  let lastErr: Error | null = null;
 
-  try {
-    const stream = await agent.stream(messages, { maxSteps: 8 });
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const target = candidates[idx];
+    const agent = createGenieAgent(instructions, invokeTool, target);
+    usedModelName = target.displayName;
+    reply = '';
 
-    let streamError: string | null = null;
-    for await (const chunk of stream.fullStream) {
-      const c = chunk as { type?: string; payload?: Record<string, unknown> };
-      if (c.type === 'text-delta' && typeof c.payload?.text === 'string') {
-        reply += c.payload.text;
-        emit({ type: 'token', payload: { text: c.payload.text } });
-      } else if (c.type === 'error') {
-        const errObj = c.payload?.error as { message?: string } | string | undefined;
-        streamError = typeof errObj === 'string' ? errObj : errObj?.message ?? 'Model stream error';
+    const priorTraceSummary =
+      toolTrace.length > 0
+        ? `\n[System note: Previous tool call(s) already completed in this turn: ${toolTrace.map((t) => `${t.name}(${t.ok ? t.summary : t.error_code})`).join('; ')}. Call view_cart if needed rather than duplicating add_to_cart.]`
+        : '';
+    const attemptMessages = priorTraceSummary
+      ? [
+          ...messages.slice(0, -1),
+          { role: messages[messages.length - 1].role, content: messages[messages.length - 1].content + priorTraceSummary },
+        ]
+      : messages;
+
+    try {
+      const stream = await agent.stream(attemptMessages, { maxSteps: 8 });
+
+      let streamError: string | null = null;
+      for await (const chunk of stream.fullStream) {
+        const c = chunk as { type?: string; payload?: Record<string, unknown> };
+        if (c.type === 'text-delta' && typeof c.payload?.text === 'string') {
+          reply += c.payload.text;
+          emit({ type: 'token', payload: { text: c.payload.text } });
+        } else if (c.type === 'error') {
+          const errObj = c.payload?.error as { message?: string } | string | undefined;
+          streamError = typeof errObj === 'string' ? errObj : errObj?.message ?? 'Model stream error';
+        }
       }
-    }
 
-    if (streamError && (!reply.trim() || /rate.?limit|429/i.test(streamError))) {
-      throw new Error(streamError);
-    }
-
-    const usage = (await stream.usage) as { inputTokens?: number; outputTokens?: number; promptTokens?: number; completionTokens?: number } | undefined;
-    if (usage) {
-      const inTok = usage.inputTokens ?? usage.promptTokens ?? 0;
-      const outTok = usage.outputTokens ?? usage.completionTokens ?? 0;
-      // Groq llama-3.3-70b-versatile pricing estimate ($0.59/1M in, $0.79/1M out)
-      totalCostUsd = (inTok / 1_000_000) * 0.59 + (outTok / 1_000_000) * 0.79;
-    }
-
-    if (!reply.trim()) {
-      const fallbackText = (await stream.text)?.trim();
-      if (fallbackText) {
-        reply = fallbackText;
-        emit({ type: 'token', payload: { text: reply } });
-      } else if (latestPreview) {
-        reply = `Order preview ready from **${latestPreview.cart.restaurant_name}** — Total **₹${latestPreview.cart.total}**, ETA **${latestPreview.cart.eta_minutes} min**. Reply **"yes"** to confirm.`;
-        emit({ type: 'token', payload: { text: reply } });
-      } else {
-        reply = 'How can I help with your order?';
-        emit({ type: 'token', payload: { text: reply } });
+      if (streamError && (!reply.trim() || isFailoverError(streamError))) {
+        throw new Error(streamError);
       }
+
+      const usage = (await stream.usage) as { inputTokens?: number; outputTokens?: number; promptTokens?: number; completionTokens?: number } | undefined;
+      if (usage) {
+        const inTok = usage.inputTokens ?? usage.promptTokens ?? 0;
+        const outTok = usage.outputTokens ?? usage.completionTokens ?? 0;
+        totalCostUsd = (inTok / 1_000_000) * 0.59 + (outTok / 1_000_000) * 0.79;
+      }
+
+      if (!reply.trim()) {
+        const fallbackText = (await stream.text)?.trim();
+        if (fallbackText) {
+          reply = fallbackText;
+          emit({ type: 'token', payload: { text: reply } });
+        } else if (latestPreview) {
+          reply = `Order preview ready from **${latestPreview.cart.restaurant_name}** — Total **₹${latestPreview.cart.total}**, ETA **${latestPreview.cart.eta_minutes} min**. Reply **"yes"** to confirm.`;
+          emit({ type: 'token', payload: { text: reply } });
+        } else {
+          reply = 'How can I help with your order?';
+          emit({ type: 'token', payload: { text: reply } });
+        }
+      }
+
+      lastErr = null;
+      break;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Mastra agent failed';
+      lastErr = new Error(`Mastra (${target.displayName}) error: ${msg}`);
+      if (isFailoverError(msg) && idx < candidates.length - 1) {
+        markTargetCooldown(target.cacheKey, msg);
+        console.warn(`[Genie Failover] ${target.displayName} failed (${msg.slice(0, 120)}) -> switching to ${candidates[idx + 1].displayName}`);
+        continue;
+      }
+      throw lastErr;
     }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Mastra agent failed';
-    throw new Error(`Mastra (${modelId}) error: ${msg}`);
+  }
+
+  if (lastErr) {
+    throw lastErr;
   }
 
   if (reply.includes('?') && (toolTrace.length === 0 || !showedPreview)) {
@@ -693,7 +745,7 @@ export async function runGenieTurn(
     session_id: session.id,
     framework: 'mastra',
     mode: 'live',
-    model: modelId,
+    model: usedModelName,
     tool_calls: toolTrace.length,
     latency_ms: Date.now() - startedAt,
     estimated_cost_usd: Math.round(totalCostUsd * 1_000_000) / 1_000_000,

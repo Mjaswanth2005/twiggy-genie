@@ -27,12 +27,16 @@ import {
   MapPin,
   Wrench,
   Users,
+  CloudRain,
+  Sun,
+  Wind,
 } from 'lucide-react';
 import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { McpConnectModal, ProfileAuthModal } from '@/components/Modals';
 import { AuthGate } from '@/components/AuthGate';
 import { Flip, gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
+import type { CityWeatherInfo, WeatherKind, WeatherSuggestionItem } from '@/lib/weather';
 import {
   CartDTO,
   DishDTO,
@@ -146,6 +150,9 @@ export default function TwiggyGeniePage() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [weatherMode, setWeatherMode] = useState<'live' | WeatherKind>('live');
+  const [weatherInfo, setWeatherInfo] = useState<CityWeatherInfo | null>(null);
+  const [weatherDishes, setWeatherDishes] = useState<WeatherSuggestionItem[]>([]);
   const [cart, setCart] = useState<CartDTO | null>(null);
   const [orders, setOrders] = useState<OrderDTO[]>([]);
   const [rightTab, setRightTab] = useState<'cart' | 'explore' | 'orders'>('cart');
@@ -354,6 +361,16 @@ export default function TwiggyGeniePage() {
     }
   }
 
+  async function loadWeatherSuggestions(activeToken: string | null, mode: 'live' | WeatherKind = weatherMode) {
+    const qs = mode === 'live' ? '' : `?weather=${encodeURIComponent(mode)}`;
+    const res = await apiFetch(`/api/suggestions/weather${qs}`, {}, activeToken);
+    if (res.ok) {
+      const json = await res.json();
+      setWeatherInfo(json.weather ?? null);
+      setWeatherDishes(json.suggestions ?? []);
+    }
+  }
+
   async function handleLogout() {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
@@ -394,7 +411,11 @@ export default function TwiggyGeniePage() {
       setMessages([]);
     }
     setAuthChecked(true);
-    await Promise.all([refreshUserData(activeTok), loadRestaurants(activeTok)]);
+    await Promise.all([
+      refreshUserData(activeTok),
+      loadRestaurants(activeTok),
+      loadWeatherSuggestions(activeTok, weatherMode),
+    ]);
   }
 
   async function bootSession() {
@@ -439,8 +460,12 @@ export default function TwiggyGeniePage() {
       setToken(storedToken);
       setAuthChecked(true);
 
-      // Load cart, orders, restaurants, and chat history without delaying initial paint
-      void Promise.all([refreshUserData(storedToken), loadRestaurants(storedToken)]);
+      // Load cart, orders, restaurants, weather picks, and chat history without delaying initial paint
+      void Promise.all([
+        refreshUserData(storedToken),
+        loadRestaurants(storedToken),
+        loadWeatherSuggestions(storedToken, weatherMode),
+      ]);
 
       const savedSid = localStorage.getItem(SESSION_KEY);
       if (savedSid) {
@@ -1150,12 +1175,71 @@ export default function TwiggyGeniePage() {
                       data-gsap-chip
                       key={chip}
                       onClick={() => sendMessage(chip.replace(' (allergen check)', ''))}
-                      className="px-3.5 py-2 rounded-full bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E6DACB] hover:border-[#E85D04]/50 text-[12.5px] font-medium text-[#2F2621] transition-colors cursor-pointer"
+                      className="px-3.5 py-2 rounded-full bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E6DACB] hover:border-[#C2410C]/50 text-[12.5px] font-medium text-[#2F2621] transition-colors cursor-pointer"
                     >
                       {chip}
                     </button>
                   ))}
                 </div>
+
+                {weatherInfo && weatherDishes.length > 0 && (
+                  <div
+                    data-gsap-badge
+                    className="mt-5 rounded-2xl bg-[#FCF9F4] border border-[#E6DACB] p-3.5 text-left"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                      <div className="flex items-center gap-2">
+                        {weatherInfo.kind === 'rainy' ? (
+                          <CloudRain className="w-4 h-4 text-[#C2410C]" />
+                        ) : weatherInfo.kind === 'hot' ? (
+                          <Sun className="w-4 h-4 text-amber-700" />
+                        ) : (
+                          <Wind className="w-4 h-4 text-emerald-700" />
+                        )}
+                        <span className="text-[12.5px] font-bold text-[#1C1613]">
+                          {weatherInfo.label} in {weatherInfo.city}
+                        </span>
+                        <span className="text-[11.5px] text-[#6B5D52]">
+                          · {weatherInfo.recommendation_theme}
+                        </span>
+                      </div>
+                      <div className="inline-flex items-center gap-1">
+                        {(['live', 'rainy', 'hot', 'cool'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setWeatherMode(m);
+                              void loadWeatherSuggestions(token, m);
+                            }}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border cursor-pointer capitalize ${
+                              weatherMode === m
+                                ? 'bg-[#1C1613] text-white border-[#1C1613]'
+                                : 'bg-white text-[#5C4E44] border-[#DDD0C0] hover:border-[#C2410C]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {weatherDishes.map((d) => (
+                        <button
+                          key={d.dish_id}
+                          type="button"
+                          onClick={() => sendMessage(`Order ${d.dish_name} from ${d.restaurant_name}`)}
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FFF0E5] border border-[#E2D6C7] hover:border-[#C2410C] text-[12px] text-[#1C1613] transition-colors cursor-pointer text-left"
+                        >
+                          <span className="font-bold">{d.dish_name}</span>{' '}
+                          <span className="text-[#5C4E44]">
+                            · {d.restaurant_name} · ~₹{d.estimated_total} · {d.eta_minutes}m
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-6 grid grid-cols-3 gap-2 text-left">
                   <div data-gsap-badge className="rounded-xl bg-[#ECFDF3] border border-emerald-200 p-2.5">

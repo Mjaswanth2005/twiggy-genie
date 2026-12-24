@@ -22,6 +22,7 @@ import {
   POST as groupItemPost,
   DELETE as groupItemDelete,
 } from '../src/app/api/group/[code]/items/route';
+import { GET as weatherGet } from '../src/app/api/suggestions/weather/route';
 
 function jsonReq(url: string, method: string, body?: unknown, token?: string): Request {
   const headers: Record<string, string> = {};
@@ -280,5 +281,36 @@ describe('API Routes & Group Orders Integration', () => {
     );
     assert.equal(delRes.status, 200);
     assert.equal((await delRes.json()).group.items.length, 1);
+  });
+
+  it('GET /api/suggestions/weather suggests weather-matched dishes filtered by user diet and allergens', async () => {
+    const tokenRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', {
+        diet: 'jain',
+        allergens: ['dairy', 'peanut'],
+        city: 'Bengaluru',
+        budget: 500,
+      })
+    );
+    const { token } = await tokenRes.json();
+
+    const wRes = await weatherGet(
+      jsonReq('http://localhost/api/suggestions/weather?weather=rainy', 'GET', undefined, token)
+    );
+    assert.equal(wRes.status, 200);
+    const body = await wRes.json();
+    assert.equal(body.weather.kind, 'rainy');
+    assert.ok(Array.isArray(body.suggestions) && body.suggestions.length > 0);
+
+    const db = await getDb();
+    for (const s of body.suggestions) {
+      const dRes = await db.execute({ sql: `SELECT * FROM dishes WHERE id = ?`, args: [s.dish_id] });
+      const row = dRes.rows[0];
+      assert.equal(String(row.veg_type), 'veg');
+      assert.equal(Number(row.jain_friendly), 1);
+      const allergens = JSON.parse(String(row.allergens_json ?? '[]')) as string[];
+      assert.equal(allergens.includes('dairy'), false);
+      assert.equal(allergens.includes('peanut'), false);
+    }
   });
 });

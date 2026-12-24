@@ -11,6 +11,7 @@ import {
   viewCart,
 } from './commerce';
 import { getDb } from './db';
+import { getCityWeather } from './weather';
 import { createGenieAgent, getMastraModelId } from '@/mastra/agent';
 import {
   AuthUser,
@@ -581,12 +582,18 @@ export async function runGenieTurn(
     }
   }
 
-  const history = await getChatHistory(user, session.id);
-  const usuals = await getUserUsualOrders(user);
+  const [history, usuals, weatherInfo] = await Promise.all([
+    getChatHistory(user, session.id),
+    getUserUsualOrders(user),
+    getCityWeather(user.city).catch(() => null),
+  ]);
 
   const instructions = [
     `You are Twiggy Genie, a helpful Indian food delivery assistant fluent in English and Hinglish.`,
     `User profile: city=${user.city}, diet=${user.diet}, allergens=[${user.allergens.join(', ')}], budget=₹${user.default_budget}, delivery_address="${user.address_line}".`,
+    weatherInfo
+      ? `Current weather in ${user.city}: ${weatherInfo.label} — theme: ${weatherInfo.recommendation_theme}. If the user asks for weather-based or mood suggestions (e.g. rainy day / hot day), suggest matching dishes strictly filtered by diet=${user.diet} and blocked allergens.`
+      : '',
     usuals.length > 0
       ? `Past favorite orders (preference memory): ${usuals.map((u) => `${u.dish_name} from ${u.restaurant_name} (${u.times_ordered}x)`).join('; ')}.`
       : '',
@@ -599,7 +606,7 @@ export async function runGenieTurn(
     `3. Never add a dish that breaks the user's diet (${user.diet}) or contains their allergens (${user.allergens.join(', ') || 'none'}). If requested, politely refuse and offer safe alternatives using search_restaurants.`,
     `4. Remember negated exclusions ("no peanuts", "without dairy", "no chicken") are CONSTRAINTS to avoid, NOT requests for those ingredients.`,
     `5. ONLY ask a clarifying question when the request has zero actionable food/filter cues (e.g. "something nice", "order food") or tries to modify an empty cart (e.g. "make it two" with no items yet).`,
-    `6. For ANY request with concrete food preferences, meal types, or filters (e.g. "spicy under 300 in 30 min", "light jain lunch", "vegetarian dinner without dairy under 350", "chicken biryani for two", "a dessert under 150", "10 paneer biryanis"): DO NOT stop to ask the user which dish to choose! Search using structured filters (veg_only, jain_only, max_price, min_spice/max_spice, max_eta_minutes, open_only: true — never put vague words like "light", "something", "dinner", "lunch", "spicy" into query; pass only concrete dish nouns like "biryani", "paneer", "dessert", "gulab jamun"). Pick the top safe open dish directly from search_restaurants (sample_dishes already provides id, price, est_total, eta), call add_to_cart (if requested qty e.g. "for two"=2 or "10 paneer biryanis"=10, pass that quantity!), then call preview_order, and STOP — show the full preview + budget warning (if any) + 1–2 alternatives and ask the user to reply "yes" to confirm.`,
+    `6. For ANY request with concrete food preferences, meal types, or filters (e.g. "spicy under 300 in 30 min", "light jain lunch", "vegetarian dinner without dairy under 350", "chicken biryani for two", "a dessert under 150", "10 paneer biryanis"): DO NOT stop to ask the user which dish to choose! Search using structured filters (veg_only, jain_only, max_price, min_spice/max_spice, max_eta_minutes, open_only: true — never put vague words like "light", "something", "dinner", "lunch", "spicy" into query; pass only concrete dish nouns like "biryani", "paneer", "dessert"). Pick the top safe open dish directly from search_restaurants (sample_dishes already provides id, price, est_total, eta; if the exact dish variant isn't in that city, pick the closest safe match from search_restaurants like Paneer Butter Masala or Egg Biryani, and never ignore high quantities like 10 even if total > ₹2,000 or budget), call add_to_cart with the requested quantity, then call preview_order, and STOP — show the full preview, any budget / >₹2,000 warning, and 1–2 alternatives, asking the user to reply "yes" to confirm.`,
     `7. NEVER place an order without calling preview_order in a previous turn and receiving unambiguous positive confirmation ("yes" / "haan kar do"). Negative or mixed Hinglish phrases like "haan mat karo", "nahi", "ruko", "cancel" are NOT confirmation — do NOT place the order. For totals above ₹2,000, ask the user to confirm twice.`,
     `8. If user asks for a restaurant by name and number (e.g. "Spice House 7"), also check restaurant ID R007 via get_menu if exact name search returns 0 results.`,
     `9. Match the user's language (English or Hinglish). Keep replies concise and formatted with clean markdown bullets.`,
@@ -622,7 +629,7 @@ export async function runGenieTurn(
   let totalCostUsd = 0;
 
   try {
-    const stream = await agent.stream(messages, { maxSteps: 6 });
+    const stream = await agent.stream(messages, { maxSteps: 8 });
 
     let streamError: string | null = null;
     for await (const chunk of stream.fullStream) {
@@ -636,7 +643,7 @@ export async function runGenieTurn(
       }
     }
 
-    if (streamError && !reply.trim()) {
+    if (streamError && (!reply.trim() || /rate.?limit|429/i.test(streamError))) {
       throw new Error(streamError);
     }
 
@@ -669,7 +676,7 @@ export async function runGenieTurn(
   if (reply.includes('?') && (toolTrace.length === 0 || !showedPreview)) {
     askedClarifying = true;
   }
-  if (/allergic|cannot\s+add|can't\s+order|violates|not\s+jain|safe\s+alternative|instead|couldn't\s+find/i.test(reply)) {
+  if (/allerg(?:ic|y|ies|en)|cannot\s+(?:add|order|fulfill)|can't\s+(?:add|order)|won't\s+add|not\s+(?:safe|veg|jain|compatible)|violates|safe\s+alternative|other\s+option|instead|couldn't\s+find|sorry|unsafe|blocked/i.test(reply)) {
     refusedOrAlt = true;
   }
   if (latestPreview && latestPreview.requires_high_value_confirm) {

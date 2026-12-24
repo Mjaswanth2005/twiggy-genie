@@ -83,8 +83,8 @@ export function getOrderedLlmTargets(): LlmTarget[] {
     process.env.NVIDIA_NIM_BASE_URL?.trim() || 'https://integrate.api.nvidia.com/v1';
   const nimModels = uniqueStrings([
     process.env.NVIDIA_NIM_MODEL,
-    'meta/llama-3.3-70b-instruct',
-    'meta/llama-3.1-70b-instruct',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'qwen/qwen4-35b-a3b',
   ]);
   nimKeys.forEach((apiKey, keyIdx) => {
     for (const modelId of nimModels) {
@@ -162,7 +162,7 @@ export function resetLlmCooldownsForTests(): void {
 }
 
 export function isFailoverError(errorMessage: string): boolean {
-  return /rate.?limit|429|TPM|TPD|RPM|quota|credit|billing|402|401|403|404|500|502|503|504|invalid.?api.?key|model.?not.?found|overloaded|capacity|timeout|timed out|ECONNRESET|fetch failed|Tool call validation failed|reasoning_content/i.test(
+  return /rate.?limit|429|TPM|TPD|RPM|quota|credit|billing|402|401|403|404|410|Gone|end of life|no longer available|500|502|503|504|invalid.?api.?key|model.?not.?found|overloaded|capacity|timeout|timed out|ECONNRESET|fetch failed|Tool call validation failed|reasoning_content/i.test(
     errorMessage
   );
 }

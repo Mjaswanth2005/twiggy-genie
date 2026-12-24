@@ -26,6 +26,8 @@ import { sanitizeVendorText } from '../src/lib/sanitize';
 import { canonicalizeAllergens, evaluateDishSafety, inferDishAllergensFromName } from '../src/lib/guardrails';
 import { createTwiggyMastraTools } from '../src/mastra/tools';
 import { getMastraModelId } from '../src/mastra/agent';
+import { isExplicitConfirm } from '../src/lib/agent';
+import { createTwiggyMcpServer } from '../src/lib/mcp-server';
 import { DomainError } from '../src/lib/types';
 
 describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
@@ -346,5 +348,71 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     assert.equal(unsafe.is_safe, false);
     assert.equal(unsafe.diet_compatible, false);
     assert.deepEqual(unsafe.allergen_violations, ['dairy']);
+  });
+
+  it('rejects unknown allergens, filters search by estimated_total, warns over budget in preview, and fixes haan mat karo', async () => {
+    // 1. Unknown allergens must throw VALIDATION_ERROR
+    await assert.rejects(
+      () => createEvalUserAndToken({ diet: 'veg', allergens: ['sesame'], city: 'Bengaluru' }),
+      (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR' && err.status === 400
+    );
+
+    const { user } = await createEvalUserAndToken({
+      diet: 'veg',
+      allergens: ['peanut'],
+      city: 'Bengaluru',
+      budget: 300,
+    });
+
+    await assert.rejects(
+      () => searchRestaurants(user, { exclude_allergens: ['kiwi'] }),
+      (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR'
+    );
+
+    // 2. searchRestaurants({ max_price: 300 }) includes estimated_total & respects fee+GST <= 300
+    const rests = await searchRestaurants(user, { city: 'Bengaluru', max_price: 300, open_only: true });
+    assert.ok(rests.length > 0);
+    for (const r of rests) {
+      for (const d of r.sample_dishes ?? []) {
+        assert.ok(typeof d.estimated_total === 'number' && d.estimated_total > 0);
+        assert.ok(
+          d.estimated_total <= 300,
+          `Dish ${d.id} estimated_total ₹${d.estimated_total} exceeded max_price ₹300`
+        );
+      }
+    }
+
+    // 3. Over-budget warning in previewOrder when cart exceeds ₹300 profile budget
+    const expensiveMenu = await searchRestaurants(user, { city: 'Bengaluru', open_only: true });
+    const rest = expensiveMenu[0];
+    const menu = await getMenu(user, { restaurant_id: rest.id, safe_only: true });
+    const safeDish = menu.dishes[0];
+    // Add enough quantity so total > ₹300
+    const qty = Math.max(1, Math.ceil(350 / safeDish.price));
+    await addToCart(user, { dish_id: safeDish.id, quantity: qty });
+    const preview = await previewOrder(user);
+    assert.ok(preview.cart.total > 300, `Expected total > 300, got ${preview.cart.total}`);
+    assert.equal(preview.exceeds_budget, true);
+    assert.ok(preview.budget_warning && preview.budget_warning.includes('300'));
+    assert.ok(preview.message.includes('WARNING') && preview.message.includes('300'));
+
+    // 4. Hinglish negated confirmation bug: "haan mat karo" must NEVER confirm
+    assert.equal(isExplicitConfirm('haan mat karo'), false);
+    assert.equal(isExplicitConfirm('haan nahi'), false);
+    assert.equal(isExplicitConfirm('yes wait a second'), false);
+    assert.equal(isExplicitConfirm('ok cancel it'), false);
+    assert.equal(isExplicitConfirm('haan kar do'), true);
+    assert.equal(isExplicitConfirm('yes'), true);
+
+    // 5. All 8 MCP tools have both inputSchema and outputSchema registered
+    const mcpServer = createTwiggyMcpServer(user) as unknown as {
+      _registeredTools: Record<string, { inputSchema?: unknown; outputSchema?: unknown }>;
+    };
+    const toolNames = Object.keys(mcpServer._registeredTools).sort();
+    assert.equal(toolNames.length, 8);
+    for (const name of toolNames) {
+      assert.ok(mcpServer._registeredTools[name].inputSchema, `Missing inputSchema on ${name}`);
+      assert.ok(mcpServer._registeredTools[name].outputSchema, `Missing outputSchema on ${name}`);
+    }
   });
 });

@@ -114,6 +114,9 @@ export interface DishDTO {
   prep_minutes: number;
   rating: number;
   eta_minutes: number;
+  estimated_delivery_fee: number;
+  estimated_gst: number;
+  estimated_total: number;
   diet_compatible: boolean;
   allergen_violations: AllergenSlug[];
   is_safe_for_user: boolean;
@@ -182,6 +185,8 @@ export interface OrderPreviewDTO {
   expires_at: number;
   expires_in_seconds: number;
   cart: CartDTO;
+  exceeds_budget: boolean;
+  budget_warning: string | null;
   requires_high_value_confirm: boolean;
   high_value_threshold: number;
   message: string;

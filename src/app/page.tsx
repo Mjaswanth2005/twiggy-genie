@@ -1584,6 +1584,12 @@ export default function TwiggyGeniePage() {
                       </button>
                     ) : (
                       <div className="space-y-2">
+                        {previewCard.budget_warning && (
+                          <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[12px] font-semibold text-amber-900 flex items-start gap-1.5">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                            <span>{previewCard.budget_warning}</span>
+                          </div>
+                        )}
                         <div className="rounded-xl bg-[#ECFDF3] border border-emerald-200 px-3 py-2 text-[11px] font-mono text-emerald-900">
                           confirmation_id: <strong>{previewCard.confirmation_id}</strong>
                         </div>

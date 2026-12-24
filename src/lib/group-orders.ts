@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getDb } from './db';
-import { canonicalizeAllergens, evaluateDishSafety, normalizeDiet } from './guardrails';
+import { canonicalizeAllergens, canonicalizeAllergensStrict, evaluateDishSafety, normalizeDiet } from './guardrails';
 import { sanitizeVendorShort } from './sanitize';
 import { AllergenSlug, AuthUser, Diet, DomainError, VegType } from './types';
 
@@ -151,7 +151,7 @@ export async function addGroupOrderItem(
   if (!diet) {
     throw new DomainError('VALIDATION_ERROR', 'member_diet must be veg, jain, eggetarian, or nonveg.', 400);
   }
-  const allergens = canonicalizeAllergens(input.member_allergens ?? []);
+  const allergens = canonicalizeAllergensStrict(input.member_allergens ?? []);
   const quantity = input.quantity ?? 1;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
     throw new DomainError('VALIDATION_ERROR', 'quantity must be an integer between 1 and 20.', 400);

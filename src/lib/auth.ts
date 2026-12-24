@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getDb } from './db';
-import { canonicalizeAllergens, normalizeDiet } from './guardrails';
+import { canonicalizeAllergens, canonicalizeAllergensStrict, normalizeDiet } from './guardrails';
 import {
   AllergenSlug,
   AuthUser,
@@ -111,7 +111,7 @@ export async function signupUser(input: {
 
   const city: SupportedCity = normalizeCity(input.city);
   const center = CITY_CENTERS[city];
-  const allergens = canonicalizeAllergens(input.allergens);
+  const allergens = canonicalizeAllergensStrict(input.allergens);
   const id = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const now = Date.now();
 
@@ -185,7 +185,7 @@ export async function createEvalUserAndToken(input: {
   }
   const city = normalizeCity(input.city);
   const center = CITY_CENTERS[city];
-  const allergens = canonicalizeAllergens(input.allergens ?? []);
+  const allergens = canonicalizeAllergensStrict(input.allergens ?? []);
   const id = `eval_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const now = Date.now();
 
@@ -243,7 +243,7 @@ export async function updateUserProfile(
     throw new DomainError('VALIDATION_ERROR', 'diet must be veg, jain, eggetarian, or nonveg.', 400);
   }
   const allergens =
-    patch.allergens !== undefined ? canonicalizeAllergens(patch.allergens) : current.allergens;
+    patch.allergens !== undefined ? canonicalizeAllergensStrict(patch.allergens) : current.allergens;
   const rawBudget = patch.budget ?? patch.default_budget;
   const budget = rawBudget !== undefined ? Number(rawBudget) : current.default_budget;
   if (!Number.isFinite(budget) || budget < 0) {

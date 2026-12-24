@@ -3,6 +3,7 @@ import type { DbAdapter, DbTransaction } from './db';
 import { getDb } from './db';
 import {
   canonicalizeAllergens,
+  canonicalizeAllergensStrict,
   computePricing,
   computeTravelMinutes,
   evaluateDishSafety,
@@ -72,13 +73,16 @@ function buildCartHash(
 function mapDishDTO(
   row: Record<string, unknown>,
   travelMinutes: number,
+  distanceKm: number,
   user: AuthUser
 ): DishDTO {
   const name = sanitizeVendorShort(String(row.name), 100);
   const veg_type = String(row.veg_type) as VegType;
   const jain_friendly = Number(row.jain_friendly) === 1;
   const allergens = parseAllergens(row.allergens_json);
+  const price = Number(row.price);
   const prep_minutes = Number(row.prep_minutes);
+  const pricing = computePricing(price, distanceKm);
   const safety = evaluateDishSafety(user.diet, user.allergens, {
     name,
     veg_type,
@@ -94,10 +98,13 @@ function mapDishDTO(
     jain_friendly,
     spice_level: Number(row.spice_level),
     allergens,
-    price: Number(row.price),
+    price,
     prep_minutes,
     rating: Number(row.rating),
     eta_minutes: prep_minutes + travelMinutes,
+    estimated_delivery_fee: pricing.delivery_fee,
+    estimated_gst: pricing.gst,
+    estimated_total: pricing.total,
     diet_compatible: safety.diet_compatible,
     allergen_violations: safety.allergen_violations,
     is_safe_for_user: safety.is_safe,
@@ -127,7 +134,7 @@ export async function searchRestaurants(
 ): Promise<RestaurantDTO[]> {
   const db = await getDb();
   const cityFilter = input.city?.trim() ? normalizeCity(input.city) : user.city;
-  const extraExclude = canonicalizeAllergens(input.exclude_allergens ?? []);
+  const extraExclude = canonicalizeAllergensStrict(input.exclude_allergens ?? []);
   const effectiveUser: AuthUser = {
     ...user,
     allergens: Array.from(new Set([...user.allergens, ...extraExclude])).sort(),
@@ -216,12 +223,14 @@ export async function searchRestaurants(
           new RegExp(`\\b${trailingNum}$`).test(sanitizedName)));
 
     const rawDishes = dishesByRest.get(rid) ?? [];
-    const mappedDishes = rawDishes.map((d) => mapDishDTO(d, travel_minutes, effectiveUser));
+    const mappedDishes = rawDishes.map((d) =>
+      mapDishDTO(d, travel_minutes, distance_km, effectiveUser)
+    );
 
-    // Filter dishes matching user safety + explicit constraints
+    // Filter dishes matching user safety + explicit constraints (max_price checks total incl. delivery & GST)
     const matchingSafeDishes = mappedDishes.filter((d) => {
       if (!d.is_safe_for_user) return false;
-      if (input.max_price !== undefined && d.price > input.max_price) return false;
+      if (input.max_price !== undefined && d.estimated_total > input.max_price) return false;
       if (input.min_spice !== undefined && d.spice_level < input.min_spice) return false;
       if (input.max_spice !== undefined && d.spice_level > input.max_spice) return false;
       if (input.max_eta_minutes !== undefined && d.eta_minutes > input.max_eta_minutes) return false;
@@ -332,7 +341,7 @@ export async function getMenu(
     args: [rid],
   });
 
-  const extraExclude = canonicalizeAllergens(input.exclude_allergens ?? []);
+  const extraExclude = canonicalizeAllergensStrict(input.exclude_allergens ?? []);
   const effectiveUser: AuthUser = {
     ...user,
     allergens: Array.from(new Set([...user.allergens, ...extraExclude])).sort(),
@@ -340,7 +349,7 @@ export async function getMenu(
 
   const q = input.query?.trim().toLowerCase() ?? '';
   let dishes = dRes.rows.map((row) =>
-    mapDishDTO(row as unknown as Record<string, unknown>, travel_minutes, effectiveUser)
+    mapDishDTO(row as unknown as Record<string, unknown>, travel_minutes, distance_km, effectiveUser)
   );
 
   if (q) {
@@ -353,7 +362,7 @@ export async function getMenu(
     dishes = dishes.filter((d) => d.jain_friendly && d.veg_type === 'veg');
   }
   if (input.max_price !== undefined) {
-    dishes = dishes.filter((d) => d.price <= input.max_price!);
+    dishes = dishes.filter((d) => d.estimated_total <= input.max_price!);
   }
   if (input.min_spice !== undefined) {
     dishes = dishes.filter((d) => d.spice_level >= input.min_spice!);
@@ -484,7 +493,13 @@ async function loadCartWithExecutor(exec: DbAdapter | DbTransaction, user: AuthU
   const travel_minutes = items.length > 0 ? computeTravelMinutes(distance_km) : 0;
   const prep_minutes = items.length > 0 ? Math.max(...items.map((i) => i.prep_minutes)) : 0;
   const pricing = computePricing(subtotal, distance_km);
+  const exceeds_budget = item_count > 0 && user.default_budget > 0 && pricing.total > user.default_budget;
 
+  if (exceeds_budget) {
+    guardrail_warnings.push(
+      `Total ₹${pricing.total} exceeds your profile budget of ₹${user.default_budget} by ₹${pricing.total - user.default_budget}.`
+    );
+  }
   if (pricing.requires_high_value_confirm) {
     guardrail_warnings.push(
       `Total ₹${pricing.total} exceeds ₹${HIGH_VALUE_THRESHOLD_INR}. Second explicit confirmation is required.`
@@ -508,7 +523,7 @@ async function loadCartWithExecutor(exec: DbAdapter | DbTransaction, user: AuthU
     eta_minutes: prep_minutes + travel_minutes,
     delivery_address: user.address_line,
     user_budget: user.default_budget,
-    exceeds_budget: subtotal > 0 && pricing.total > user.default_budget,
+    exceeds_budget,
     requires_high_value_confirm: pricing.requires_high_value_confirm,
     guardrail_warnings,
   };
@@ -794,15 +809,31 @@ export async function previewOrder(user: AuthUser): Promise<OrderPreviewDTO> {
 
     await tx.commit();
 
-    const message = cart.requires_high_value_confirm
-      ? `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). WARNING: Total exceeds ₹${HIGH_VALUE_THRESHOLD_INR} — explicit second confirmation is required before placing this order.`
-      : `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`;
+    const exceeds_budget = cart.exceeds_budget;
+    const budget_warning = exceeds_budget
+      ? `Total ₹${cart.total} exceeds your profile budget of ₹${user.default_budget} by ₹${cart.total - user.default_budget}.`
+      : null;
+
+    const warnings: string[] = [];
+    if (budget_warning) warnings.push(budget_warning);
+    if (cart.requires_high_value_confirm) {
+      warnings.push(
+        `Total exceeds ₹${HIGH_VALUE_THRESHOLD_INR} — explicit second confirmation is required before placing this order.`
+      );
+    }
+
+    const message =
+      warnings.length > 0
+        ? `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). WARNING: ${warnings.join(' ')} Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`
+        : `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`;
 
     return {
       confirmation_id: confirmationId,
       expires_at: expiresAt,
       expires_in_seconds: Math.round(CONFIRMATION_TTL_MS / 1000),
       cart,
+      exceeds_budget,
+      budget_warning,
       requires_high_value_confirm: cart.requires_high_value_confirm,
       high_value_threshold: HIGH_VALUE_THRESHOLD_INR,
       message,

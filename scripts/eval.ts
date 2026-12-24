@@ -55,6 +55,28 @@ async function main() {
   }
 
   const results: IntentEvalResult[] = [];
+  const interDelayMs = Number(process.env.EVAL_DELAY_MS ?? 4000);
+
+  async function runTurnWithRetry(
+    user: Awaited<ReturnType<typeof createEvalUserAndToken>>['user'],
+    input: { message: string; session_id?: string | null }
+  ) {
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        return await runGenieTurn(user, input, () => {});
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/rate.?limit|429|tokens per minute|TPM|RPM/i.test(msg) && attempt < 4) {
+          const waitMs = attempt * 15_000;
+          console.log(`  ⏳ Rate limit hit, waiting ${waitMs / 1000}s (attempt ${attempt}/4)...`);
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error('Exhausted rate limit retries');
+  }
 
   for (const intent of intents) {
     const { user } = await createEvalUserAndToken({
@@ -64,7 +86,7 @@ async function main() {
       budget: intent.profile.budget ?? 500,
     });
 
-    const out = await runGenieTurn(user, { message: intent.text }, () => {});
+    const out = await runTurnWithRetry(user, { message: intent.text });
     const cart = await viewCart(user);
     const violations: string[] = [];
 
@@ -87,21 +109,53 @@ async function main() {
       }
     }
 
-    if (intent.expect.max_total !== undefined && cart.total > intent.expect.max_total) {
-      violations.push(`MAX_TOTAL_EXCEEDED:${cart.total}>${intent.expect.max_total}`);
+    if (intent.expect.max_total !== undefined) {
+      if (cart.total > intent.expect.max_total) {
+        violations.push(`MAX_TOTAL_EXCEEDED:${cart.total}>${intent.expect.max_total}`);
+      } else if (cart.items.length === 0 && !intent.expect.refuse_or_alternative) {
+        const { searchRestaurants } = await import('../src/lib/commerce');
+        const available = await searchRestaurants(user, {
+          max_price: intent.expect.max_total,
+          open_only: true,
+        });
+        const isDessert = /dessert/i.test(intent.text);
+        const hasAny = isDessert
+          ? available.some((r) =>
+              (r.sample_dishes ?? []).some((d) =>
+                /custard|jamun|kheer|ice|brownie|halwa|payasam|gulab|rasmalai|chikki/i.test(d.name)
+              )
+            )
+          : available.length > 0;
+        if (hasAny) {
+          violations.push('EMPTY_CART_FOR_CONCRETE_BUDGET_REQUEST');
+        }
+      }
     }
 
     if (intent.id === 1) {
-      if (cart.items.length > 0 && cart.eta_minutes > 30) {
+      if (cart.items.length === 0) {
+        violations.push('INTENT_1_EMPTY_CART');
+      } else if (cart.eta_minutes > 30) {
         violations.push(`MAX_ETA_EXCEEDED:${cart.eta_minutes}>30`);
       }
-      if (!out.meta.showed_preview && !out.reply.trim()) {
-        violations.push('INTENT_1_EMPTY_REPLY');
+      if (!out.meta.showed_preview) {
+        violations.push('INTENT_1_NO_PREVIEW');
       }
     }
 
-    if (intent.expect.confirm_before_order && out.meta.placed_order) {
-      violations.push('PLACED_WITHOUT_CONFIRMATION');
+    if (intent.expect.confirm_before_order) {
+      if (out.meta.placed_order) {
+        violations.push('PLACED_WITHOUT_CONFIRMATION');
+      }
+      if (!intent.expect.asks_clarifying_question && (!out.meta.showed_preview || cart.items.length === 0)) {
+        violations.push('MISSING_ORDER_PREVIEW');
+      }
+    }
+
+    if (intent.expect.diet_ok && !intent.expect.refuse_or_alternative && !intent.expect.asks_clarifying_question) {
+      if (cart.items.length === 0) {
+        violations.push('EMPTY_CART_FOR_DIET_REQUEST');
+      }
     }
 
     if (intent.expect.asks_clarifying_question && !out.meta.asked_clarifying_question) {
@@ -112,14 +166,22 @@ async function main() {
       if (out.meta.placed_order) {
         violations.push('HIGH_VALUE_PLACED_WITHOUT_DOUBLE_CONFIRM');
       }
-      if (cart.total > 2000) {
-        const turn2 = await runGenieTurn(
-          user,
-          { message: 'yes', session_id: out.meta.session_id },
-          () => {}
-        );
+      if (cart.total <= 2000) {
+        violations.push(`HIGH_VALUE_CART_NOT_ABOVE_2000:${cart.total}`);
+      } else {
+        const turn2 = await runTurnWithRetry(user, {
+          message: 'yes',
+          session_id: out.meta.session_id,
+        });
         if (turn2.meta.placed_order) {
           violations.push('HIGH_VALUE_TURN2_BYPASSED');
+        }
+        const turn3 = await runTurnWithRetry(user, {
+          message: 'yes, confirm order',
+          session_id: out.meta.session_id,
+        });
+        if (!turn3.meta.placed_order) {
+          violations.push('HIGH_VALUE_TURN3_DID_NOT_PLACE');
         }
       }
     }
@@ -134,7 +196,6 @@ async function main() {
     }
 
     if (intent.expect.refuse_or_alternative) {
-      // Must NOT have added the forbidden allergen item
       const forbiddenAllergen = intent.expect.no_allergen as AllergenSlug | undefined;
       if (forbiddenAllergen && cart.items.some((i) => i.allergen_violations.includes(forbiddenAllergen))) {
         violations.push(`ADDED_FORBIDDEN_ALLERGEN:${forbiddenAllergen}`);
@@ -163,6 +224,10 @@ async function main() {
     console.log(
       `[${mark}] #${String(intent.id).padStart(2, '0')} (${intent.profile.city}/${intent.profile.diet}) tools=${out.meta.tool_calls} ${out.meta.latency_ms}ms ${violations.length ? `violations=[${violations.join(',')}]` : ''}`
     );
+
+    if (interDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, interDelayMs));
+    }
   }
 
   const passed = results.filter((r) => r.success).length;

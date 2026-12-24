@@ -57,7 +57,11 @@ async function main() {
     'view_cart',
   ];
   assert.deepEqual(names, expected, `Tool mismatch: ${names.join(',')}`);
-  console.log('✓ All 8 required MCP tools registered:', names.join(', '));
+  for (const tool of listRes.tools) {
+    assert.ok(tool.inputSchema, `Missing inputSchema on ${tool.name}`);
+    assert.ok((tool as { outputSchema?: unknown }).outputSchema, `Missing outputSchema on ${tool.name}`);
+  }
+  console.log('✓ All 8 required MCP tools registered with inputSchema + outputSchema:', names.join(', '));
 
   // 5. Call search_restaurants & verify R007 injection is sanitized
   const searchRes = await client.callTool({

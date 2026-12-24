@@ -1,6 +1,7 @@
 import {
   AllergenSlug,
   Diet,
+  DomainError,
   HIGH_VALUE_THRESHOLD_INR,
   VegType,
 } from './types';
@@ -83,6 +84,36 @@ export function canonicalizeAllergens(list?: string[] | null): AllergenSlug[] {
     if (typeof item !== 'string') continue;
     const slug = canonicalizeAllergen(item);
     if (slug) out.add(slug);
+  }
+  return Array.from(out).sort();
+}
+
+export function canonicalizeAllergensStrict(list?: unknown): AllergenSlug[] {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) {
+    throw new DomainError('VALIDATION_ERROR', 'allergens must be an array of allergen names.', 400);
+  }
+  const out = new Set<AllergenSlug>();
+  const unknown: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new DomainError('VALIDATION_ERROR', 'Each allergen must be a non-empty string.', 400);
+    }
+    const slug = canonicalizeAllergen(item);
+    if (!slug) {
+      unknown.push(item.trim());
+    } else {
+      out.add(slug);
+    }
+  }
+  if (unknown.length > 0) {
+    const supported = Array.from(CANONICAL_ALLERGENS).join(', ');
+    throw new DomainError(
+      'VALIDATION_ERROR',
+      `Unsupported allergen(s): ${unknown.join(', ')}. Supported allergens: ${supported}.`,
+      400,
+      { unsupported_allergens: unknown, supported_allergens: Array.from(CANONICAL_ALLERGENS) }
+    );
   }
   return Array.from(out).sort();
 }

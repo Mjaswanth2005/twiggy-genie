@@ -332,9 +332,9 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     ]);
     assert.ok(getMastraModelId().startsWith('groq/'));
 
-    // Execute Mastra search_restaurants tool and verify nullish keys are stripped
+    // Execute Mastra search_restaurants tool and verify args forward cleanly
     await tools.search_restaurants.execute!(
-      { query: 'biryani', city: null, veg_only: true, cuisine: null },
+      { query: 'biryani', veg_only: true },
       {} as never
     );
     assert.equal(calls.length, 1);

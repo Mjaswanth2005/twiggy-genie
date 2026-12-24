@@ -162,7 +162,7 @@ export function resetLlmCooldownsForTests(): void {
 }
 
 export function isFailoverError(errorMessage: string): boolean {
-  return /rate.?limit|429|TPM|TPD|RPM|quota|credit|billing|402|401|403|404|500|502|503|504|invalid.?api.?key|model.?not.?found|overloaded|capacity|timeout|timed out|ECONNRESET|fetch failed/i.test(
+  return /rate.?limit|429|TPM|TPD|RPM|quota|credit|billing|402|401|403|404|500|502|503|504|invalid.?api.?key|model.?not.?found|overloaded|capacity|timeout|timed out|ECONNRESET|fetch failed|Tool call validation failed|reasoning_content/i.test(
     errorMessage
   );
 }

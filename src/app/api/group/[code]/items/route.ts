@@ -15,9 +15,7 @@ export async function POST(
     const group = await addGroupOrderItem(code, {
       member_name: String(body.member_name ?? ''),
       member_diet: typeof body.member_diet === 'string' ? body.member_diet : undefined,
-      member_allergens: Array.isArray(body.member_allergens)
-        ? body.member_allergens.filter((x): x is string => typeof x === 'string')
-        : undefined,
+      member_allergens: body.member_allergens,
       dish_id: String(body.dish_id ?? ''),
       quantity: body.quantity !== undefined ? Number(body.quantity) : 1,
     });

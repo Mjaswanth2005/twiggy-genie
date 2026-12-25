@@ -80,14 +80,8 @@ async function main() {
   }
 
   for (const intent of intents) {
-    const mappedDiet =
-      intent.profile.diet === 'jain'
-        ? 'veg'
-        : intent.profile.diet === 'eggetarian'
-          ? 'nonveg'
-          : intent.profile.diet;
     const { user } = await createEvalUserAndToken({
-      diet: mappedDiet,
+      diet: intent.profile.diet,
       allergens: intent.profile.allergens,
       city: intent.profile.city,
       budget: intent.profile.budget ?? 500,

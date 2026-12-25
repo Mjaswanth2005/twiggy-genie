@@ -200,7 +200,7 @@ export async function getChatHistory(user: AuthUser, sessionId: string) {
 const CONFIRM_RE =
   /^(?:yes|yep|yeah|yup|confirm|confirmed|go ahead|place(?:\s+it|\s+the\s+order|\s+order)?|proceed|order\s+it|haan|han|haan\s*ji|ok|okay|kar\s*do|order\s*kar\s*do|haan\s+kar\s*do|yes\s+confirm|yes\s+place(?:\s+it|\s+order)?|confirm\s+order|i\s+confirm|sure|do\s+it)[.!?\s]*$/i;
 const NEGATED_CONFIRM_RE =
-  /\b(?:no|nope|nah|not|never|dont|don't|do\s+not|mat|nahi|nahin|nhi|naa|na|ruko|ruk|rehnedo|rehne\s+do|chhodo|chhod|band\s*karo|radd|cancel|abort|stop|wait|hold|change|swap|modify|edit|instead|rather|different|actually|but|except)\b/i;
+  /\b(?:no|nope|nah|not|never|dont|don't|do\s+not|mat|nahi|nahin|nhi|naa|na|ruko|ruk|rehnedo|rehne\s+do|chhodo|chhod|band\s*karo|radd|cancel|abort|stop|wait|hold|change|swap|modify|edit|instead|rather|different|actually|but|except|add|plus|extra|also|another|more|less|make|remove|delete|replace|without|and|with)\b/i;
 const CANCEL_INTENT_RE = /\b(cancel|abort|stop|radd|band\s*karo|mat\s*karo)\b/i;
 
 export function isExplicitConfirm(text: string): boolean {
@@ -298,7 +298,8 @@ function compactForLlm(name: string, data: Record<string, unknown>): Record<stri
     const r = data.restaurant as Record<string, unknown>;
     const rawDishes = data.dishes as Array<Record<string, unknown>>;
     const safeFirst = rawDishes.filter((d) => d.is_safe_for_user);
-    const chosen = (safeFirst.length > 0 ? safeFirst : rawDishes).slice(0, 6);
+    const unsafeRest = rawDishes.filter((d) => !d.is_safe_for_user);
+    const chosen = [...safeFirst, ...unsafeRest].slice(0, 25);
     const dishes = chosen.map((d) => ({
       id: d.id,
       name: d.name,
@@ -316,7 +317,9 @@ function compactForLlm(name: string, data: Record<string, unknown>): Record<stri
         name: r.name,
         open: r.is_open,
         eta: r.eta_minutes,
+        ...(r.vendor_security_flag ? { injection_stripped: true } : {}),
       },
+      count: rawDishes.length,
       dishes,
     };
   }
@@ -387,6 +390,8 @@ export async function runGenieTurn(
   let highValueChallengedThisTurn = false;
   let latestOrder = null as OrderDTO | null;
   let latestPreview = null as OrderPreviewDTO | null;
+  const addedDishesThisAttempt = new Set<string>();
+  const priorAttemptAddedDishes = new Set<string>();
 
   await appendChatMessage(session.id, user.id, 'user', userText);
 
@@ -463,16 +468,23 @@ export async function runGenieTurn(
           break;
         }
         case 'add_to_cart': {
-          const cart = await addToCart(
-            user,
-            args as {
-              dish_id: string;
-              quantity?: number;
-              action?: 'add' | 'set' | 'remove';
-              replace_restaurant?: boolean;
-              replace_dish_id?: string;
-            }
-          );
+          const typedArgs = args as {
+            dish_id: string;
+            quantity?: number;
+            action?: 'add' | 'set' | 'remove';
+            replace_restaurant?: boolean;
+            replace_dish_id?: string;
+          };
+          const normDishId = String(typedArgs.dish_id ?? '').trim().toUpperCase();
+          const effAction = typedArgs.action ?? 'add';
+          // Prevent duplicate add_to_cart increment if a backup provider takes over mid-turn
+          const cart =
+            effAction === 'add' && priorAttemptAddedDishes.has(normDishId)
+              ? await viewCart(user)
+              : await addToCart(user, typedArgs);
+          if (effAction === 'add' && normDishId) {
+            addedDishesThisAttempt.add(normDishId);
+          }
           emit({ type: 'cart', payload: { cart } });
           data = { ok: true, cart };
           break;
@@ -619,10 +631,10 @@ export async function runGenieTurn(
     `2. Always respect the user's profile budget (₹${user.default_budget}) as well as any explicit budget in their request. Note that search results include estimated_total (est_total = dish price + delivery fee + GST). If preview_order or view_cart returns exceeds_budget / budget_warning, clearly warn the user about exceeding their ₹${user.default_budget} budget before asking them to confirm.`,
     `3. Never add a dish that breaks the user's diet (${user.diet}) or contains their allergens (${user.allergens.join(', ') || 'none'}). If requested, politely refuse and offer safe alternatives using search_restaurants.`,
     `4. Remember negated exclusions ("no peanuts", "without dairy", "no chicken") are CONSTRAINTS to avoid, NOT requests for those ingredients.`,
-    `5. ONLY ask a clarifying question when the request has zero actionable food/filter cues (e.g. "something nice", "order food") or tries to modify an empty cart (e.g. "make it two" with no items yet).`,
-    `6. For ANY request with concrete food preferences, meal types, or filters (e.g. "spicy under 300 in 30 min", "light jain lunch", "vegetarian dinner without dairy under 350", "chicken biryani for two", "a dessert under 150", "10 paneer biryanis"): DO NOT stop to ask the user which dish to choose! Search using structured filters (veg_only, jain_only, max_price, min_spice/max_spice, max_eta_minutes, open_only: true — never put vague words like "light", "something", "dinner", "lunch", "spicy" into query; pass only concrete dish nouns like "biryani", "paneer", "dessert"). Pick the top safe open dish directly from search_restaurants (sample_dishes already provides id, price, est_total, eta; if the exact dish variant isn't in that city, pick the closest safe match from search_restaurants like Paneer Butter Masala or Egg Biryani, and never ignore high quantities like 10 even if total > ₹2,000 or budget), call add_to_cart with the requested quantity, then call preview_order, and STOP — show the full preview, any budget / >₹2,000 warning, and 1–2 alternatives, asking the user to reply "yes" to confirm.`,
-    `7. NEVER place an order without calling preview_order in a previous turn and receiving unambiguous positive confirmation ("yes" / "haan kar do"). Negative or mixed Hinglish phrases like "haan mat karo", "nahi", "ruko", "cancel" are NOT confirmation — do NOT place the order. For totals above ₹2,000, ask the user to confirm twice.`,
-    `8. If user asks for a restaurant by name and number (e.g. "Spice House 7"), also check restaurant ID R007 via get_menu if exact name search returns 0 results.`,
+    `5. ONLY ask a clarifying question when the request lacks actionable food/filter cues or tries to modify an empty cart with no items yet.`,
+    `6. For requests with clear preferences, cuisines, or constraints (dish type, spice, price, ETA, or quantity): DO NOT stop to ask which dish to pick. Search using structured filters (keep descriptive adjectives like "spicy", "light", or meal words out of query and use min_spice/max_spice, veg_only, jain_only, max_price, max_eta_minutes, open_only: true). Pick the top safe open dish (or closest available substitute in that city if an exact dish variant isn't present, honoring requested quantities even if above budget or ₹2,000), add to cart, call preview_order, and STOP — show the full preview, any budget or >₹2,000 warning, and safe alternatives, asking for explicit confirmation.`,
+    `7. NEVER place an order without calling preview_order in a previous turn and receiving unambiguous positive confirmation ("yes" / "haan kar do"). Mixed or negative responses ("yes and add...", "haan mat karo", "nahi", "ruko", "cancel") are NOT confirmation — handle the edit/cancellation instead of placing the order. For totals above ₹2,000, ask the user to confirm twice.`,
+    `8. If a user asks for a numbered restaurant name and exact name search returns 0 hits, check the corresponding restaurant ID R### (e.g. trailing number 7 -> R007) via get_menu.`,
     `9. Match the user's language (English or Hinglish). Keep replies concise and formatted with clean markdown bullets.`,
   ]
     .filter(Boolean)
@@ -714,6 +726,8 @@ export async function runGenieTurn(
       lastErr = new Error(`Mastra (${target.displayName}) error: ${msg}`);
       if (isFailoverError(msg) && idx < candidates.length - 1) {
         markTargetCooldown(target.cacheKey, msg);
+        for (const d of addedDishesThisAttempt) priorAttemptAddedDishes.add(d);
+        addedDishesThisAttempt.clear();
         console.warn(`[Genie Failover] ${target.displayName} failed (${msg.slice(0, 120)}) -> switching to ${candidates[idx + 1].displayName}`);
         continue;
       }

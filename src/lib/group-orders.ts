@@ -137,7 +137,7 @@ export async function addGroupOrderItem(
   input: {
     member_name: string;
     member_diet?: string;
-    member_allergens?: string[];
+    member_allergens?: unknown;
     dish_id: string;
     quantity?: number;
   }
@@ -150,7 +150,7 @@ export async function addGroupOrderItem(
   }
   const diet = input.member_diet ? normalizeDiet(input.member_diet) : 'veg';
   if (!diet) {
-    throw new DomainError('VALIDATION_ERROR', 'member_diet must be veg or nonveg.', 400);
+    throw new DomainError('VALIDATION_ERROR', 'member_diet must be veg, jain, eggetarian, or nonveg.', 400);
   }
   const allergens = canonicalizeAllergensStrict(input.member_allergens ?? []);
   const quantity = input.quantity ?? 1;
@@ -279,10 +279,50 @@ export async function checkoutGroupOrderToHostCart(
     throw new DomainError('RESTAURANT_CLOSED', `${group.restaurant_name} is currently closed.`, 409);
   }
 
-  // Merge quantities by dish_id and load into host cart
+  // Merge quantities by dish_id and pre-validate EVERY dish against host guardrails BEFORE clearing host cart
   const qtyByDish = new Map<string, number>();
   for (const item of group.items) {
     qtyByDish.set(item.dish_id, (qtyByDish.get(item.dish_id) ?? 0) + item.quantity);
+  }
+
+  const dishIds = Array.from(qtyByDish.keys());
+  const placeholders = dishIds.map(() => '?').join(',');
+  const dishRows = await db.execute({
+    sql: `SELECT * FROM dishes WHERE id IN (${placeholders})`,
+    args: dishIds,
+  });
+  const dishMap = new Map<string, Record<string, unknown>>();
+  for (const r of dishRows.rows) {
+    const rec = r as unknown as Record<string, unknown>;
+    dishMap.set(String(rec.id), rec);
+  }
+
+  for (const dishId of dishIds) {
+    const d = dishMap.get(dishId);
+    if (!d) {
+      throw new DomainError('NOT_FOUND', `Dish ${dishId} no longer exists.`, 404);
+    }
+    let dishAllergens: AllergenSlug[] = [];
+    try {
+      dishAllergens = canonicalizeAllergens(JSON.parse(String(d.allergens_json ?? '[]')));
+    } catch {
+      dishAllergens = [];
+    }
+    const dishName = sanitizeVendorShort(String(d.name), 100);
+    const safety = evaluateDishSafety(host.diet, host.allergens, {
+      name: dishName,
+      veg_type: String(d.veg_type) as VegType,
+      jain_friendly: Number(d.jain_friendly) === 1,
+      allergens: dishAllergens,
+    });
+    if (!safety.is_safe) {
+      throw new DomainError(
+        !safety.diet_compatible ? 'DIET_VIOLATION' : 'ALLERGEN_VIOLATION',
+        `Cannot import ${dishName} to host cart: ${safety.blocked_reason}`,
+        422,
+        { dish_id: dishId, blocked_allergens: safety.allergen_violations }
+      );
+    }
   }
 
   await clearCart(host);

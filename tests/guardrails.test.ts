@@ -128,34 +128,45 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     );
   });
 
-  it('enforces veg / nonveg diet, rejects unsupported diets, and checks allergens in add_to_cart', async () => {
-    assert.deepEqual([...SUPPORTED_CITIES], ['Bengaluru', 'Mumbai', 'Delhi', 'Chennai']);
+  it('enforces veg, jain, eggetarian diet across all 6 cities and checks allergens in add_to_cart', async () => {
+    assert.deepEqual([...SUPPORTED_CITIES], [
+      'Bengaluru',
+      'Mumbai',
+      'Delhi',
+      'Hyderabad',
+      'Chennai',
+      'Pune',
+    ]);
 
     const { user: vegUser } = await createEvalUserAndToken({
-      city: 'Bengaluru',
+      city: 'Hyderabad',
       diet: 'veg',
       allergens: ['peanut'],
     });
+    assert.equal(vegUser.city, 'Hyderabad');
+
     // D0002 is Chettinad Chicken (nonveg) in R001
     await assert.rejects(
       () => addToCart(vegUser, { dish_id: 'D0002', quantity: 1 }),
       (err: unknown) => err instanceof DomainError && err.code === 'DIET_VIOLATION'
     );
 
-    // Unsupported diets like jain/eggetarian must be rejected
+    const { user: jainUser } = await createEvalUserAndToken({ city: 'Pune', diet: 'jain' });
+    assert.equal(jainUser.city, 'Pune');
+    // D0001 is Mysore Masala Dosa (veg, jain_friendly: false)
     await assert.rejects(
-      () => createEvalUserAndToken({ city: 'Bengaluru', diet: 'jain' }),
-      (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR'
+      () => addToCart(jainUser, { dish_id: 'D0001', quantity: 1 }),
+      (err: unknown) => err instanceof DomainError && err.code === 'DIET_VIOLATION'
     );
-    await assert.rejects(
-      () => createEvalUserAndToken({ city: 'Bengaluru', diet: 'eggetarian' }),
-      (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR'
-    );
-
-    // Nonveg user can add both veg and nonveg dishes
-    const { user: nonvegUser } = await createEvalUserAndToken({ city: 'Bengaluru', diet: 'nonveg' });
-    const cart = await addToCart(nonvegUser, { dish_id: 'D0002', quantity: 1 });
+    // D0005 is Idli Sambar (veg, jain_friendly: true)
+    const cart = await addToCart(jainUser, { dish_id: 'D0005', quantity: 1 });
     assert.equal(cart.item_count, 1);
+
+    const { user: eggUser } = await createEvalUserAndToken({ city: 'Bengaluru', diet: 'eggetarian' });
+    await assert.rejects(
+      () => addToCart(eggUser, { dish_id: 'D0002', quantity: 1 }),
+      (err: unknown) => err instanceof DomainError && err.code === 'DIET_VIOLATION'
+    );
 
     // Allergen trap: peanut user trying to add a dish with peanut allergen
     const db = await getDb();
@@ -410,13 +421,27 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
     assert.ok(preview.budget_warning && preview.budget_warning.includes('300'));
     assert.ok(preview.message.includes('WARNING') && preview.message.includes('300'));
 
-    // 4. Hinglish negated confirmation bug: "haan mat karo" must NEVER confirm
+    // 4. Hinglish negated + mixed edit confirmations must NEVER confirm place_order
     assert.equal(isExplicitConfirm('haan mat karo'), false);
     assert.equal(isExplicitConfirm('haan nahi'), false);
     assert.equal(isExplicitConfirm('yes wait a second'), false);
     assert.equal(isExplicitConfirm('ok cancel it'), false);
+    assert.equal(isExplicitConfirm('yes and add a coke'), false);
+    assert.equal(isExplicitConfirm('yes make it two'), false);
     assert.equal(isExplicitConfirm('haan kar do'), true);
     assert.equal(isExplicitConfirm('yes'), true);
+
+    // 4b. searchRestaurants({ query: "spicy" }) matches spicy dishes (spice_level >= 3)
+    const spicyRests = await searchRestaurants(user, {
+      query: 'spicy',
+      city: 'Bengaluru',
+      open_only: true,
+    });
+    assert.ok(spicyRests.length > 0, 'Expected searchRestaurants({ query: "spicy" }) to return results');
+    assert.ok(
+      spicyRests.every((r) => (r.sample_dishes ?? []).every((d) => d.spice_level >= 3)),
+      'Expected all dishes returned for query "spicy" to have spice_level >= 3'
+    );
 
     // 5. All 8 MCP tools have both inputSchema and outputSchema registered
     const mcpServer = createTwiggyMcpServer(user) as unknown as {

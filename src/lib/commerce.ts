@@ -138,7 +138,7 @@ export async function searchRestaurants(
   const effectiveUser: AuthUser = {
     ...user,
     allergens: Array.from(new Set([...user.allergens, ...extraExclude])).sort(),
-    diet: (input.jain_only || input.veg_only) && user.diet === 'nonveg' ? 'veg' : user.diet,
+    diet: input.jain_only ? 'jain' : input.veg_only && user.diet === 'nonveg' ? 'veg' : user.diet,
   };
 
   const conditions: string[] = [];
@@ -185,6 +185,20 @@ export async function searchRestaurants(
   }
 
   const q = input.query?.trim().toLowerCase() ?? '';
+  const queryImpliesSpicy = /\b(spicy|hot|teekha|mirchi)\b/i.test(q);
+  const queryImpliesMild = /\b(mild|light|non[\s-]?spicy)\b/i.test(q);
+  const queryImpliesVeg = /\b(veg|vegetarian)\b/i.test(q);
+  const queryImpliesJain = /\bjain\b/i.test(q);
+  const searchTerms = q
+    .split(/\s+/)
+    .filter(
+      (t) =>
+        t.length > 1 &&
+        !/^(spicy|hot|teekha|mild|light|veg|vegetarian|jain|food|dish|dishes|meal|something|under|with|for|the|and|without|no|please|order)$/i.test(
+          t
+        )
+    );
+
   const hasDishFilter = Boolean(
     q ||
       input.veg_only ||
@@ -233,11 +247,14 @@ export async function searchRestaurants(
       if (input.max_price !== undefined && d.estimated_total > input.max_price) return false;
       if (input.min_spice !== undefined && d.spice_level < input.min_spice) return false;
       if (input.max_spice !== undefined && d.spice_level > input.max_spice) return false;
+      if (queryImpliesSpicy && input.min_spice === undefined && d.spice_level < 3) return false;
+      if (queryImpliesMild && input.max_spice === undefined && d.spice_level > 2) return false;
+      if (queryImpliesVeg && d.veg_type !== 'veg') return false;
+      if (queryImpliesJain && (!d.jain_friendly || d.veg_type !== 'veg')) return false;
       if (input.max_eta_minutes !== undefined && d.eta_minutes > input.max_eta_minutes) return false;
-      if (q && !restMatchesQuery) {
-        const terms = q.split(/\s+/).filter((t) => t.length > 1);
+      if (searchTerms.length > 0 && !restMatchesQuery) {
         const hay = `${d.name} ${sanitizedCuisine} ${sanitizedName}`.toLowerCase();
-        if (!terms.some((t) => hay.includes(t))) return false;
+        if (!searchTerms.some((t) => hay.includes(t))) return false;
       }
       return true;
     });

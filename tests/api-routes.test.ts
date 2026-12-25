@@ -12,7 +12,9 @@ process.env.ORDER_STAGE_SECONDS = '5';
 
 import { getDb, resetDbClientForTests } from '../src/lib/db';
 import { POST as evalTokenPost } from '../src/app/api/eval/token/route';
-import { POST as cartPost } from '../src/app/api/cart/route';
+import { POST as signupPost } from '../src/app/api/auth/signup/route';
+import { PATCH as profilePatch } from '../src/app/api/profile/route';
+import { GET as cartGet, POST as cartPost } from '../src/app/api/cart/route';
 import { POST as previewPost } from '../src/app/api/orders/preview/route';
 import { POST as ordersPost } from '../src/app/api/orders/route';
 import { GET as orderGet } from '../src/app/api/orders/[id]/route';
@@ -88,7 +90,51 @@ describe('API Routes & Group Orders Integration', () => {
     }
   });
 
-  it('POST /api/eval/token creates isolated user token and POST /api/cart rejects malformed JSON with 400', async () => {
+  it('POST /api/eval/token supports all 4 diets and 6 cities and routes reject non-array plain-string allergens', async () => {
+    const jainRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', {
+        diet: 'jain',
+        city: 'Hyderabad',
+        budget: 500,
+      })
+    );
+    assert.equal(jainRes.status, 201);
+    const jainData = await jainRes.json();
+    assert.equal(jainData.user.diet, 'jain');
+    assert.equal(jainData.user.city, 'Hyderabad');
+
+    const eggRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', {
+        diet: 'eggetarian',
+        city: 'Pune',
+      })
+    );
+    assert.equal(eggRes.status, 201);
+    assert.equal((await eggRes.json()).user.diet, 'eggetarian');
+
+    // Plain-string "allergens": "peanut" must fail with 400 (never silently dropped!)
+    const badEval = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', {
+        diet: 'veg',
+        allergens: 'peanut',
+      })
+    );
+    assert.equal(badEval.status, 400);
+
+    const badSignup = await signupPost(
+      jsonReq('http://localhost/api/auth/signup', 'POST', {
+        email: 'bad-allergen@twiggy.test',
+        password: 'password123',
+        allergens: 'peanut',
+      })
+    );
+    assert.equal(badSignup.status, 400);
+
+    const badProfile = await profilePatch(
+      jsonReq('http://localhost/api/profile', 'PATCH', { allergens: 'peanut' }, jainData.token)
+    );
+    assert.equal(badProfile.status, 400);
+
     const okRes = await evalTokenPost(
       jsonReq('http://localhost/api/eval/token', 'POST', {
         diet: 'veg',
@@ -271,7 +317,33 @@ describe('API Routes & Group Orders Integration', () => {
     assert.equal(updated.member_count, 2);
     assert.equal(updated.items.length, 2);
 
-    // Remove item cleanly
+    // Plain-string member_allergens must fail with 400
+    const badMemberAllergen = await groupItemPost(
+      jsonReq(`http://localhost/api/group/${code}/items`, 'POST', {
+        member_name: 'Aarav',
+        member_diet: 'veg',
+        member_allergens: 'peanut',
+        dish_id: safeId,
+      }),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(badMemberAllergen.status, 400);
+
+    // Pre-populate host cart, then verify failed group checkout does NOT wipe host's cart
+    await cartPost(jsonReq('http://localhost/api/cart', 'POST', { dish_id: safeId, quantity: 1 }, token));
+    const failedCheckout = await groupCheckoutPost(
+      jsonReq(`http://localhost/api/group/${code}/checkout`, 'POST', {}, token),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(failedCheckout.status, 422);
+    assert.equal((await failedCheckout.json()).code, 'DIET_VIOLATION');
+
+    const cartAfterFailed = await cartGet(jsonReq('http://localhost/api/cart', 'GET', undefined, token));
+    const cartBody = await cartAfterFailed.json();
+    assert.equal(cartBody.cart.items.length, 1);
+    assert.equal(cartBody.cart.items[0].dish_id, safeId);
+
+    // Remove the nonveg item so group checkout succeeds cleanly
     const itemToRemove = updated.items[0].id;
     const delRes = await groupItemDelete(
       jsonReq(

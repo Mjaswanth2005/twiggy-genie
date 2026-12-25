@@ -24,9 +24,7 @@ export async function PATCH(req: Request) {
       city: typeof body.city === 'string' ? body.city : undefined,
       address_line: typeof body.address_line === 'string' ? body.address_line : undefined,
       diet: typeof body.diet === 'string' ? body.diet : undefined,
-      allergens: Array.isArray(body.allergens)
-        ? body.allergens.filter((x): x is string => typeof x === 'string')
-        : undefined,
+      allergens: body.allergens,
       budget: body.budget !== undefined ? Number(body.budget) : undefined,
       default_budget: body.default_budget !== undefined ? Number(body.default_budget) : undefined,
     });

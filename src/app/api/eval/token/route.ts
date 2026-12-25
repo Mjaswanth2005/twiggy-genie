@@ -15,13 +15,9 @@ export async function POST(req: Request) {
       body = {};
     }
 
-    const allergens = Array.isArray(body.allergens)
-      ? body.allergens.filter((x): x is string => typeof x === 'string')
-      : [];
-
     const { user, token } = await createEvalUserAndToken({
       diet: typeof body.diet === 'string' ? body.diet : undefined,
-      allergens,
+      allergens: body.allergens,
       city: typeof body.city === 'string' ? body.city : undefined,
       budget: body.budget !== undefined ? Number(body.budget) : undefined,
       name: typeof body.name === 'string' ? body.name : undefined,

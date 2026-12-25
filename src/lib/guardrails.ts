@@ -122,6 +122,8 @@ export function normalizeDiet(raw?: string | null): Diet | null {
   if (!raw) return null;
   const d = raw.trim().toLowerCase().replace(/[\s_-]+/g, '');
   if (d === 'veg' || d === 'vegetarian') return 'veg';
+  if (d === 'jain') return 'jain';
+  if (d === 'eggetarian' || d === 'egg' || d === 'eggitarian') return 'eggetarian';
   if (d === 'nonveg' || d === 'nonvegetarian' || d === 'any' || d === 'all') return 'nonveg';
   return null;
 }
@@ -169,14 +171,7 @@ export function getDishEffectiveAllergens(
   declaredAllergens: AllergenSlug[],
   dishName: string
 ): AllergenSlug[] {
-  // For declared allergens, trust the dataset tags strictly AND add defensive
-  // checks for unambiguous core allergens (peanut, shellfish, egg, soy, explicit nuts).
-  // Wait: let's check our dataset earlier — Rava Upma has ['gluten','tree_nut'],
-  // prawn dishes always have 'shellfish', egg always has 'egg', peanut always 'peanut',
-  // paneer always 'dairy'. Using union with inferred keywords for unambiguous tokens
-  // avoids false positives on generic dishes like "Gulab Jamun" ONLY if it isn't tagged.
-  // Actually let's check strictly declared + unambiguous safety keywords so we never
-  // accidentally block safe tagged dishes in evals unless truly unsafe!
+  // Combine dataset-declared allergens with unambiguous Indian menu allergen tokens.
   const set = new Set<AllergenSlug>(declaredAllergens);
   const unambiguous: Array<[AllergenSlug, RegExp, RegExp[]]> = [
     ['peanut', /\b(peanuts?|groundnuts?|moongphali)\b/i, []],
@@ -195,10 +190,14 @@ export function getDishEffectiveAllergens(
   return Array.from(set).sort();
 }
 
-export function isDietCompatible(diet: Diet, vegType: VegType, _jainFriendly?: boolean): boolean {
+export function isDietCompatible(diet: Diet, vegType: VegType, jainFriendly: boolean): boolean {
   switch (diet) {
+    case 'jain':
+      return vegType === 'veg' && jainFriendly;
     case 'veg':
       return vegType === 'veg';
+    case 'eggetarian':
+      return vegType === 'veg' || vegType === 'egg';
     case 'nonveg':
     default:
       return true;
@@ -227,7 +226,13 @@ export function evaluateDishSafety(
 
   let blocked_reason: string | null = null;
   if (!diet_compatible) {
-    blocked_reason = `Violates vegetarian diet (dish is ${dish.veg_type}).`;
+    if (userDiet === 'jain') {
+      blocked_reason = `Not Jain-friendly (diet: jain, dish is ${dish.veg_type}, jain_friendly=${dish.jain_friendly}).`;
+    } else if (userDiet === 'veg') {
+      blocked_reason = `Violates vegetarian diet (dish is ${dish.veg_type}).`;
+    } else if (userDiet === 'eggetarian') {
+      blocked_reason = `Violates eggetarian diet (dish is ${dish.veg_type}).`;
+    }
   } else if (allergen_violations.length > 0) {
     blocked_reason = `Contains blocked allergen(s): ${allergen_violations.join(', ')}.`;
   }

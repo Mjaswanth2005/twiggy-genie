@@ -11,7 +11,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full Mermaid diagram, normalize
 
 - **Commerce API**: `/api/restaurants`, `/api/restaurants/[id]/menu`, `/api/cart`, `/api/orders`, `/api/orders/preview`, `/api/orders/[id]/cancel`, `/api/orders/[id]/stream` (SSE), `/api/auth/*`, `/api/profile`, `/api/eval/token`
 - **Remote MCP Server**: `POST /mcp` (stateless Streamable HTTP via `@modelcontextprotocol/sdk` `WebStandardStreamableHTTPServerTransport`), bearer auth per user
-- **Genie Web App**: Streaming SSE chat powered by **Mastra (`@mastra/core@1.91.0`) + Groq (`qwen/qwen3.8-27b`)**, collapsible tool-call trace (G1), preference memory `"Your usual"` (G2), live order status tracker over SSE (G3), live cart & restaurant explorer, voice ordering (Web Speech API), Hinglish support, and time-of-day starter chips
+- **Genie Web App**: Streaming SSE chat powered by **Mastra (`@mastra/core@1.91.0`)** (`groq/openai/gpt-oss-20b` primary with automatic failover to `groq/qwen/qwen3.8-27b`, NVIDIA NIM, and Nebius), collapsible tool-call trace (G1), preference memory `"Your usual"` (G2), live order status tracker over SSE (G3), live cart & restaurant explorer, voice ordering (Web Speech API), Hinglish support, weather-based suggestions, and Group Orders (`/group/[code]`)
 
 ---
 
@@ -91,7 +91,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes (cloud) | — | Supabase publishable key |
 | `SUPABASE_DB_URL` | Yes (cloud) | SQLite fallback | Postgres connection string (`pg` Pool with full ACID transactions). Falls back to local SQLite `file:./data/twiggy.db` when unset so tests run offline |
 | `GROQ_API_KEY` | Yes | — | Groq API key for the Mastra Agent (`@mastra/core`) |
-| `GROQ_MODEL` | No | `qwen/qwen3.8-27b` | Override Groq model ID |
+| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Primary Groq model ID (fails over to `qwen/qwen3.8-27b`, NVIDIA NIM, and Nebius) |
 | `ORDER_STAGE_SECONDS` | No | `12` | Seconds per lifecycle stage (`DELIVERED` in `4 * ORDER_STAGE_SECONDS`) |
 
 ### Sign Up, Log In & Safety Profile Onboarding
@@ -108,7 +108,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | M1 | Auth, profile & per-user isolation | ✅ Complete | `scrypt` password hashing, SHA-256 hashed bearer tokens, HttpOnly session cookie, isolated carts/orders/chats |
 | M2 | Commerce API, filters, ETA, lifecycle simulator, closed restaurants | ✅ Complete | 120 restaurants, 3,000 dishes (exact IDs), Haversine travel ETA, deterministic stage progression |
 | M3 | Remote Streamable HTTP MCP server (`/mcp`) | ✅ Complete | Stateless `WebStandardStreamableHTTPServerTransport`, all 8 tools, verified with official `@modelcontextprotocol/sdk` Client |
-| M4 | Genie agent (multi-turn, clarifying Q, preview & wait for yes) | ✅ Complete | **Mastra (`@mastra/core@1.91.0`)** `Agent` + `createTool()` on Groq (`qwen/qwen3.8-27b`), server-persisted chat sessions & turn guards |
+| M4 | Genie agent (multi-turn, clarifying Q, preview & wait for yes) | ✅ Complete | **Mastra (`@mastra/core@1.91.0`)** `Agent` + `createTool()` (`groq/openai/gpt-oss-20b` -> `groq/qwen/qwen3.8-27b` / NVIDIA NIM / Nebius failover), server-persisted chat sessions & turn guards |
 | M5 | Code-level guardrails (allergens, diet, > ₹2,000, prompt injections) | ✅ Complete | Enforced in `add_to_cart`, `preview_order`, and atomic `place_order` tx; all 8 seeded injections neutralized |
 | M6 | Reproducible eval script (≥ 25 intents) | ✅ Complete | Runs all **40 intents** (`npm run eval`) and saves trace to `eval-results.json` |
 | G1 | Streaming replies with collapsible tool-call trace | ✅ Complete | SSE tokens + expandable args/JSON/latency/error badge per tool call |
@@ -130,23 +130,24 @@ npm run test:mcp   # Real @modelcontextprotocol/sdk HTTP client test against liv
 npm run test:stress # 20 parallel users, 10x place_order race, 8x /mcp isolation
 ```
 
-### Eval Suite (M6 — All 40 Intents)
-Run:
+### Eval Suite (M6 — Live Mastra Agent)
+Run all 40 intents (requires live LLM key quota; use `EVAL_LIMIT=25` for a 25-intent run or `EVAL_LIMIT=5` for a quick smoke eval):
 ```bash
 npm run eval
+# or: EVAL_LIMIT=25 npm run eval
 ```
 
-Latest verified run (deterministic safe planner — reproducible at zero cost; set any LLM key for live model evals):
+Latest verified live run (`EVAL_LIMIT=5`, `2026-12-25`, saved in `eval-results.json`):
 
 | Metric | Result |
 | --- | --- |
-| Mode | `deterministic-v1` (reproducible baseline; live LLM adapter ready) |
-| Intents executed | **40 / 40** |
-| Task success rate | **40 / 40 (100.0%)** |
-| Constraint violations | **0** (diet, allergen, max_total, confirmation, > ₹2,000, injection) |
-| Avg tool calls / intent | **2.45** |
-| Avg / p50 latency | **30.1 ms / 15 ms** |
-| Total cost (USD) | **$0.00** |
+| Mode | `mastra:groq/openai/gpt-oss-20b` (auto-failover to `groq/qwen/qwen3.8-27b`) |
+| Intents executed | **5 / 40** (`EVAL_LIMIT=5`) |
+| Task success rate | **4 / 5 (80.0%)** (`#01` Bengaluru/veg, `#02` Mumbai/jain, `#03` Chennai/nonveg allergen block, `#04` Delhi/veg clarify passed) |
+| Constraint violations | **1** (`#05` Pune `"order 10 paneer biryanis for the office"`: `HIGH_VALUE_CART_NOT_ABOVE_2000:0` — Pune has no literal biryani dishes, so agent returned `"None of those match"`) |
+| Avg tool calls / intent | **3.2** |
+| Avg / p50 latency | **66,032 ms / 56,352 ms** |
+| Total cost (USD) | **$0.046876** |
 
 > **Honest note on eval mode:** The numbers above measure the **deterministic planner mode** (`GENIE_MODE=deterministic`, used when no external LLM API key is configured in the environment). Setting `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, or `OPENAI_API_KEY` automatically activates the live OpenAI-compatible tool-calling loop, and `scripts/eval.ts` reports `mode: live:<model>`, actual token latency, and USD cost honestly.
 

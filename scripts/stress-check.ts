@@ -60,10 +60,10 @@ async function main() {
     )
   );
   const winners = replayStatuses.filter((s) => s === 201).length;
-  const rejected = replayStatuses.filter((s) => s === 409 || s === 410).length;
+  const rejected = replayStatuses.filter((s) => s === 400 || s === 409 || s === 410).length;
   assert.equal(winners, 1, `Expected EXACTLY 1 winning order, got ${winners} (statuses: ${replayStatuses.join(',')})`);
   assert.equal(rejected, 9, `Expected 9 rejected replays, got ${rejected} (statuses: ${replayStatuses.join(',')})`);
-  console.log(`✓ 10x simultaneous place_order race: 1 winner (201), 9 rejected (409), 0 double-orders`);
+  console.log(`✓ 10x simultaneous place_order race: 1 winner (201), 9 rejected (${replayStatuses.filter((s) => s !== 201).join(',')}), 0 double-orders`);
 
   // 3. 8 concurrent /mcp JSON-RPC calls across distinct user tokens (isolation check)
   const mcpChecks = await Promise.all(

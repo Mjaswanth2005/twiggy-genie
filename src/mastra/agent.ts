@@ -55,9 +55,9 @@ export function getOrderedLlmTargets(): LlmTarget[] {
   const groqKeys = splitApiKeys(process.env.GROQ_API_KEY, process.env.GROQ_API_KEYS);
   const groqModels = uniqueStrings([
     process.env.GROQ_MODEL,
+    'qwen/qwen3.8-27b',
     'openai/gpt-oss-20b',
     'openai/gpt-oss-120b',
-    'qwen/qwen3.8-27b',
   ]);
   groqKeys.forEach((apiKey, keyIdx) => {
     for (const modelId of groqModels) {
@@ -177,7 +177,7 @@ export function getMastraModelId(): string {
       ? override
       : `groq/${override}`;
   }
-  return 'groq/openai/gpt-oss-20b';
+  return 'groq/qwen/qwen3.8-27b';
 }
 
 export function createGenieAgent(

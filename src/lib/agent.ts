@@ -256,17 +256,28 @@ function summarizeToolResult(name: string, data: unknown): string {
   }
 }
 
+const BIRYANI_CITIES = new Set(['Hyderabad', 'Chennai', 'Mumbai']);
+
 function buildFollowUpChips(ctx: {
   latestOrder: OrderDTO | null;
   showedPreview: boolean;
   highValueReconfirmAsked: boolean;
+  city?: string;
+  diet?: string;
 }): string[] {
   if (ctx.highValueReconfirmAsked) return ['Yes, confirm order', 'Cancel'];
   if (ctx.showedPreview) return ['Yes', 'Make it two', 'Swap for something less spicy'];
   if (ctx.latestOrder && ctx.latestOrder.status !== 'DELIVERED' && ctx.latestOrder.status !== 'CANCELLED') {
     return [`Track ${ctx.latestOrder.id}`, `Cancel ${ctx.latestOrder.id}`];
   }
-  return ['Spicy veg under ₹300', 'Light Jain lunch', 'Chicken biryani for two'];
+  const hasBiryani = ctx.city ? BIRYANI_CITIES.has(ctx.city) : false;
+  const thirdChip =
+    hasBiryani && ctx.diet === 'nonveg'
+      ? 'Chicken biryani for two'
+      : ctx.diet === 'nonveg'
+        ? 'Butter chicken for two'
+        : 'Pav bhaji or paneer under ₹300';
+  return ['Spicy veg under ₹300', 'Light Jain lunch', thirdChip];
 }
 
 function compactForLlm(name: string, data: Record<string, unknown>): Record<string, unknown> {
@@ -752,7 +763,13 @@ export async function runGenieTurn(
   await saveChatSession(session);
   await appendChatMessage(session.id, user.id, 'assistant', reply, toolTrace);
 
-  const suggestions = buildFollowUpChips({ latestOrder, showedPreview, highValueReconfirmAsked });
+  const suggestions = buildFollowUpChips({
+    latestOrder,
+    showedPreview,
+    highValueReconfirmAsked,
+    city: user.city,
+    diet: user.diet,
+  });
   emit({ type: 'suggestions', payload: { chips: suggestions } });
 
   const meta: AgentRunMeta = {

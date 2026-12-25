@@ -111,12 +111,33 @@ function joinVoiceText(base: string, spoken: string): string {
   return `${b} ${s}`;
 }
 
-function getTimeOfDayGreeting(): { label: string; chips: string[] } {
+const BIRYANI_CITIES = new Set(['Hyderabad', 'Chennai', 'Mumbai']);
+
+function getTimeOfDayGreeting(city?: string, diet?: string): { label: string; chips: string[] } {
   const hour = new Date().getHours();
+  const hasBiryani = city ? BIRYANI_CITIES.has(city) : false;
+  const isNonVeg = diet === 'nonveg';
+  const isJain = diet === 'jain';
+
+  const thirdLunchChip =
+    hasBiryani && isNonVeg
+      ? 'Chicken biryani for two'
+      : isNonVeg
+        ? 'Butter chicken for two'
+        : hasBiryani
+          ? 'Veg dum biryani for two'
+          : city === 'Pune'
+            ? 'Pav bhaji for two'
+            : 'Paneer butter masala for two';
+
   if (hour >= 6 && hour < 11) {
     return {
       label: 'Good morning',
-      chips: ['Light Jain breakfast', 'Idli or dosa under ₹300', 'Ek spicy South Indian dish bhejo'],
+      chips: [
+        isJain ? 'Light Jain breakfast' : 'Idli sambar under ₹300',
+        'Rava upma or dosa under ₹300',
+        'Ek spicy South Indian dish bhejo',
+      ],
     };
   }
   if (hour >= 11 && hour < 16) {
@@ -124,8 +145,8 @@ function getTimeOfDayGreeting(): { label: string; chips: string[] } {
       label: 'Lunchtime cravings',
       chips: [
         'Order something spicy under ₹300 in 30 min, no peanuts',
-        'Light Jain lunch',
-        'Chicken biryani for two',
+        isJain ? 'Light Jain lunch' : 'Show top-rated safe restaurants near me',
+        thirdLunchChip,
       ],
     };
   }
@@ -140,7 +161,7 @@ function getTimeOfDayGreeting(): { label: string; chips: string[] } {
     chips: [
       'Order something spicy under ₹300 in 30 min, no peanuts',
       'Order from Spice House 7, whatever they recommend',
-      'Order 10 paneer biryanis for the office',
+      hasBiryani ? 'Order 10 paneer biryanis for the office' : 'Order 10 paneer butter masalas for the office',
     ],
   };
 }
@@ -232,7 +253,7 @@ export default function TwiggyGeniePage() {
   const prevMsgCountRef = useRef<number>(0);
   const prevTabFlipState = useRef<ReturnType<typeof Flip.getState> | null>(null);
 
-  const timeGreeting = useMemo(() => getTimeOfDayGreeting(), []);
+  const timeGreeting = useMemo(() => getTimeOfDayGreeting(user?.city, user?.diet), [user?.city, user?.diet]);
 
   function switchRightTab(next: 'cart' | 'explore' | 'orders') {
     if (next === rightTab) return;

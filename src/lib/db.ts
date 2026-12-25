@@ -1,6 +1,7 @@
 import { createClient, type Client as LibsqlClient } from '@libsql/client';
 import { Pool, type PoolClient } from 'pg';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export interface DbStatement {
@@ -157,7 +158,8 @@ function resolveLibsqlUrl(): string {
   if (process.env.LIBSQL_URL && process.env.LIBSQL_URL.trim()) {
     return process.env.LIBSQL_URL.trim();
   }
-  const dbDir = path.join(process.cwd(), 'data');
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const dbDir = isServerless ? path.join(os.tmpdir(), 'twiggy-data') : path.join(process.cwd(), 'data');
   if (!fs.existsSync(dbDir)) {
     fs.mkdirSync(dbDir, { recursive: true });
   }

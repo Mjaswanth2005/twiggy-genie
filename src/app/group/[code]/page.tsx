@@ -15,6 +15,8 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
+import { ThemeToggle } from '@/components/ThemeToggle';
+import { getCuisineVisual } from '@/lib/cuisine-visuals';
 import type { GroupOrderDTO } from '@/lib/group-orders';
 import type { AllergenSlug, Diet, DishDTO } from '@/lib/types';
 
@@ -148,7 +150,10 @@ export default function GroupOrderPage() {
   async function handleHostCheckout() {
     setCheckingOut(true);
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('twiggy_token') : null;
+      const token =
+        typeof window !== 'undefined'
+          ? localStorage.getItem('twiggy_bearer_token') || localStorage.getItem('twiggy_token')
+          : null;
       const res = await fetch(`/api/group/${code}/checkout`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -182,12 +187,12 @@ export default function GroupOrderPage() {
   );
 
   return (
-    <div ref={pageRef} className="min-h-screen bg-[#FAF7F2] text-[#1C1613]">
+    <div ref={pageRef} className="min-h-screen bg-[var(--tg-bg)] text-[var(--tg-text)]">
       {toast && (
         <div
           className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg border text-[13px] font-semibold flex items-center gap-2 max-w-sm ${
             toast.type === 'ok'
-              ? 'bg-[#1C1613] text-white border-[#3A2E27]'
+              ? 'bg-[#191C21] text-white border-white/15'
               : 'bg-red-600 text-white border-red-700'
           }`}
         >
@@ -200,50 +205,55 @@ export default function GroupOrderPage() {
         </div>
       )}
 
-      <header className="sticky top-0 z-30 bg-[#FAF7F2]/92 backdrop-blur-md border-b border-[#E8DFD3]">
+      <header className="sticky top-0 z-30 aura-header-blur border-b border-[var(--tg-border)]">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E2D6C7] hover:border-[#E85D04] text-[12.5px] font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[12.5px] font-semibold"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back to Genie
             </Link>
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-[#E85D04] text-white flex items-center justify-center">
+              <div className="w-8 h-8 rounded-xl bg-[var(--tg-accent)] text-white flex items-center justify-center">
                 <Users className="w-4 h-4" />
               </div>
               <div>
-                <h1 className="font-extrabold text-[15px] leading-tight">Group Order</h1>
-                <p className="font-mono text-[11px] text-[#7D6E62]">Code: {code}</p>
+                <h1 className="font-display font-bold text-[17px] leading-tight">Group Order</h1>
+                <p className="font-mono text-[11px] text-[var(--tg-text-soft)]">Code: {code}</p>
               </div>
             </div>
           </div>
 
-          <button
-            onClick={copyShareLink}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1C1613] hover:bg-[#322822] text-white text-[12px] font-semibold cursor-pointer"
-          >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Link Copied' : 'Copy Share Link'}
-          </button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <button
+              onClick={copyShareLink}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--tg-dark-pill)] hover:bg-[var(--tg-dark-pill-hover)] text-[var(--tg-dark-pill-text)] text-[12px] font-semibold cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? 'Link Copied' : 'Copy Share Link'}
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 py-6">
+      <main className="max-w-6xl mx-auto aura-rail-container px-4 py-6">
         {loading ? (
-          <div className="rounded-2xl bg-white border border-[#E8DFD3] p-10 text-center text-[#6B5D52]">
+          <div className="rounded-2xl aura-card p-10 text-center text-[var(--tg-text-muted)]">
             Loading group order...
           </div>
         ) : error || !group ? (
-          <div className="rounded-2xl bg-white border border-red-200 p-8 text-center">
+          <div className="rounded-2xl aura-card border-red-500/30 p-8 text-center">
             <ShieldAlert className="w-8 h-8 text-red-500 mx-auto mb-2" />
-            <h2 className="font-bold text-[17px] text-[#1C1613]">Group order unavailable</h2>
-            <p className="text-[13.5px] text-[#6B5D52] mt-1">{error ?? 'Not found.'}</p>
+            <h2 className="font-display font-bold text-[19px] text-[var(--tg-text)]">
+              Group order unavailable
+            </h2>
+            <p className="text-[13.5px] text-[var(--tg-text-muted)] mt-1">{error ?? 'Not found.'}</p>
             <Link
               href="/"
-              className="inline-block mt-4 px-4 py-2 rounded-xl bg-[#E85D04] text-white text-[13px] font-semibold"
+              className="inline-block mt-4 px-4 py-2 rounded-xl bg-[var(--tg-accent)] text-white text-[13px] font-semibold"
             >
               Return Home
             </Link>
@@ -254,43 +264,47 @@ export default function GroupOrderPage() {
             <div className="lg:col-span-7 space-y-4">
               <div
                 data-gsap-group-card
-                className="rounded-2xl bg-white border border-[#E8DFD3] p-5 space-y-3"
+                className="rounded-2xl aura-border-glow p-5 space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <span className="inline-block text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 mb-1">
+                    <span className="inline-block font-mono text-[10.5px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/25 mb-1.5">
                       {group.status}
                     </span>
-                    <h2 className="font-extrabold text-[20px]">{group.title}</h2>
-                    <p className="text-[13px] text-[#6B5D52] flex items-center gap-1.5 mt-0.5">
-                      <UtensilsCrossed className="w-3.5 h-3.5 text-[#E85D04]" />
+                    <h2 className="font-display font-bold text-[22px] text-[var(--tg-text)]">
+                      {group.title}
+                    </h2>
+                    <p className="text-[13px] text-[var(--tg-text-muted)] flex items-center gap-1.5 mt-0.5">
+                      <UtensilsCrossed className="w-3.5 h-3.5 text-[var(--tg-accent)]" />
                       {group.restaurant_name} · {group.restaurant_city}
                     </p>
                   </div>
-                  <div className="text-right">
-                    <p className="text-[11px] text-[#7D6E62]">Members</p>
-                    <p className="font-extrabold text-[18px] text-[#E85D04]">{group.member_count}</p>
+                  <div className="text-right rounded-xl px-3 py-1.5 bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)]">
+                    <p className="text-[10px] font-mono uppercase text-[var(--tg-text-soft)]">Members</p>
+                    <p className="font-mono font-extrabold text-[18px] text-[var(--tg-accent)]">
+                      {group.member_count}
+                    </p>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-[#F2EAE0] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="pt-3 border-t border-[var(--tg-border)] grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="block">
-                    <span className="text-[12px] font-semibold text-[#5C4E44]">Your Name</span>
+                    <span className="text-[12px] font-semibold text-[var(--tg-text-muted)]">Your Name</span>
                     <input
                       value={memberName}
                       onChange={(e) => setMemberName(e.target.value)}
                       placeholder="e.g. Priya"
-                      className="mt-1 w-full px-3 py-2 rounded-xl border border-[#DDD0C0] text-[13px] focus:outline-none focus:border-[#E85D04]"
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-[var(--tg-surface-elevated)] border border-[var(--tg-border)] text-[13px] text-[var(--tg-text)] focus:outline-none focus:border-[var(--tg-accent)]"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-[12px] font-semibold text-[#5C4E44]">
+                    <span className="text-[12px] font-semibold text-[var(--tg-text-muted)]">
                       Your Diet (enforced on server)
                     </span>
                     <select
                       value={memberDiet}
                       onChange={(e) => setMemberDiet(e.target.value as Diet)}
-                      className="mt-1 w-full px-3 py-2 rounded-xl border border-[#DDD0C0] text-[13px] bg-white focus:outline-none focus:border-[#E85D04]"
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-[var(--tg-surface-elevated)] border border-[var(--tg-border)] text-[13px] text-[var(--tg-text)] focus:outline-none focus:border-[var(--tg-accent)]"
                     >
                       <option value="veg">Vegetarian</option>
                       <option value="jain">Jain-friendly</option>
@@ -301,7 +315,7 @@ export default function GroupOrderPage() {
                 </div>
 
                 <div>
-                  <span className="text-[12px] font-semibold text-[#5C4E44]">
+                  <span className="text-[12px] font-semibold text-[var(--tg-text-muted)]">
                     Your Blocked Allergens
                   </span>
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -312,10 +326,10 @@ export default function GroupOrderPage() {
                           key={a}
                           type="button"
                           onClick={() => toggleAllergen(a)}
-                          className={`px-2.5 py-1 rounded-full text-[11.5px] font-medium border cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-full text-[11.5px] font-medium border cursor-pointer transition-colors ${
                             active
                               ? 'bg-red-600 text-white border-red-600'
-                              : 'bg-[#FAF7F2] text-[#4A3D34] border-[#DDD0C0] hover:border-[#E85D04]'
+                              : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)]'
                           }`}
                         >
                           {active ? '✕ ' : '+ '}
@@ -327,45 +341,50 @@ export default function GroupOrderPage() {
                 </div>
               </div>
 
-              <div
-                data-gsap-group-card
-                className="rounded-2xl bg-white border border-[#E8DFD3] p-5 space-y-3"
-              >
+              <div data-gsap-group-card className="rounded-2xl aura-card p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-[15px]">Restaurant Menu</h3>
+                  <h3 className="font-bold text-[15px] text-[var(--tg-text)]">Restaurant Menu</h3>
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter dishes..."
-                    className="w-48 px-3 py-1.5 rounded-xl border border-[#DDD0C0] text-[12.5px] focus:outline-none focus:border-[#E85D04]"
+                    className="w-48 px-3 py-1.5 rounded-lg bg-[var(--tg-surface-elevated)] border border-[var(--tg-border)] text-[12.5px] text-[var(--tg-text)] focus:outline-none focus:border-[var(--tg-accent)]"
                   />
                 </div>
                 <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
-                  {filteredMenu.map((d) => (
-                    <div
-                      key={d.id}
-                      className="rounded-xl border border-[#EFE6DA] bg-[#FCF9F4] p-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-semibold text-[13.5px] truncate">{d.name}</p>
-                        <p className="text-[11.5px] text-[#6B5D52]">
-                          ₹{d.price} · {d.veg_type}
-                          {d.jain_friendly ? ' · Jain' : ''} · Spice {d.spice_level}/5
-                          {d.allergens.length > 0 ? ` · Contains: ${d.allergens.join(', ')}` : ''}
-                        </p>
-                      </div>
-                      <button
-                        disabled={busyId === d.id || group.status !== 'OPEN'}
-                        onClick={() => handleAddDish(d)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E85D04] hover:bg-[#D04F00] text-white text-[12px] font-semibold shrink-0 disabled:opacity-50 cursor-pointer"
+                  {filteredMenu.map((d) => {
+                    const visual = getCuisineVisual(d.veg_type === 'veg' ? 'South Indian' : 'North Indian');
+                    return (
+                      <div
+                        key={d.id}
+                        className="rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] p-3 flex items-center justify-between gap-3 hover:border-[var(--tg-border-strong)] transition-colors"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        {busyId === d.id ? 'Adding...' : 'Add'}
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[13.5px] text-[var(--tg-text)] truncate">
+                            <span className="mr-1.5">{visual.emoji}</span>
+                            {d.name}
+                          </p>
+                          <p className="text-[11.5px] font-mono text-[var(--tg-text-muted)] mt-0.5">
+                            ₹{d.price} · {d.veg_type}
+                            {d.jain_friendly ? ' · jain' : ''} · spice {d.spice_level}/5
+                            {d.allergens.length > 0 ? ` · [${d.allergens.join(', ')}]` : ''}
+                          </p>
+                        </div>
+                        <button
+                          disabled={busyId === d.id || group.status !== 'OPEN'}
+                          onClick={() => handleAddDish(d)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--tg-accent)] hover:bg-[var(--tg-accent-hover)] text-white text-[12px] font-semibold shrink-0 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {busyId === d.id ? 'Adding...' : 'Add'}
+                        </button>
+                      </div>
+                    );
+                  })}
                   {filteredMenu.length === 0 && (
-                    <p className="text-center text-[13px] text-[#7D6E62] py-6">No matching dishes.</p>
+                    <p className="text-center text-[13px] text-[var(--tg-text-soft)] py-6">
+                      No matching dishes.
+                    </p>
                   )}
                 </div>
               </div>
@@ -375,15 +394,19 @@ export default function GroupOrderPage() {
             <aside className="lg:col-span-5">
               <div
                 data-gsap-group-card
-                className="rounded-2xl bg-white border border-[#E8DFD3] p-5 sticky top-20 space-y-4"
+                className="rounded-2xl aura-card p-5 sticky top-20 space-y-4"
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="font-extrabold text-[16px]">Shared Basket</h3>
-                  <span className="text-[12px] text-[#6B5D52]">{group.items.length} line items</span>
+                  <h3 className="font-display font-bold text-[18px] text-[var(--tg-text)]">
+                    Shared Basket
+                  </h3>
+                  <span className="font-mono text-[11.5px] text-[var(--tg-text-muted)]">
+                    {group.items.length} items
+                  </span>
                 </div>
 
                 {group.items.length === 0 ? (
-                  <p className="text-[13px] text-[#7D6E62] py-6 text-center bg-[#FAF7F2] rounded-xl border border-dashed border-[#DDD0C0]">
+                  <p className="text-[13px] text-[var(--tg-text-soft)] py-6 text-center bg-[var(--tg-surface-elevated)] rounded-xl border border-dashed border-[var(--tg-border)]">
                     No items yet. Enter your name and add a safe dish from the menu!
                   </p>
                 ) : (
@@ -391,25 +414,27 @@ export default function GroupOrderPage() {
                     {group.items.map((item) => (
                       <div
                         key={item.id}
-                        className="rounded-xl border border-[#EFE6DA] bg-[#FCF9F4] p-3 flex items-start justify-between gap-2"
+                        className="rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] p-3 flex items-start justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <p className="font-semibold text-[13px] truncate">{item.dish_name}</p>
-                          <p className="text-[11.5px] text-[#6B5D52]">
-                            For <strong>{item.member_name}</strong> ({item.member_diet}
+                          <p className="font-semibold text-[13px] text-[var(--tg-text)] truncate">
+                            {item.dish_name}
+                          </p>
+                          <p className="text-[11.5px] text-[var(--tg-text-muted)]">
+                            For <strong className="text-[var(--tg-text)]">{item.member_name}</strong> ({item.member_diet}
                             {item.member_allergens.length > 0
                               ? `, no ${item.member_allergens.join(', ')}`
                               : ''}
                             )
                           </p>
-                          <p className="text-[11.5px] font-semibold text-[#1C1613] mt-0.5">
+                          <p className="font-mono text-[11.5px] font-semibold text-[var(--tg-text)] mt-0.5">
                             {item.quantity} × ₹{item.unit_price} = ₹{item.line_total}
                           </p>
                         </div>
                         <button
                           onClick={() => handleRemoveItem(item.id)}
                           aria-label={`Remove ${item.dish_name}`}
-                          className="p-1.5 rounded-lg text-[#8D7D6F] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          className="p-1.5 rounded-lg text-[var(--tg-text-soft)] hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -418,9 +443,13 @@ export default function GroupOrderPage() {
                   </div>
                 )}
 
-                <div className="rounded-xl bg-[#FAF7F2] border border-[#E8DFD3] p-3.5 flex items-center justify-between">
-                  <span className="font-semibold text-[13px] text-[#5C4E44]">Group Subtotal</span>
-                  <span className="font-extrabold text-[18px] text-[#1C1613]">₹{group.subtotal}</span>
+                <div className="rounded-xl bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)] p-3.5 flex items-center justify-between">
+                  <span className="font-semibold text-[13px] text-[var(--tg-text-muted)]">
+                    Group Subtotal
+                  </span>
+                  <span className="font-mono font-extrabold text-[18px] text-[var(--tg-text)]">
+                    ₹{group.subtotal}
+                  </span>
                 </div>
 
                 {group.items.length > 0 && group.status === 'OPEN' && (
@@ -428,7 +457,7 @@ export default function GroupOrderPage() {
                     type="button"
                     disabled={checkingOut}
                     onClick={handleHostCheckout}
-                    className="w-full py-2.5 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white font-bold text-[13.5px] transition-colors disabled:opacity-50 cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-[var(--tg-accent)] hover:bg-[var(--tg-accent-hover)] text-white font-bold text-[13.5px] transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     {checkingOut ? 'Importing to Host Cart...' : 'Import to Host Cart & Checkout'}
                   </button>
@@ -437,15 +466,15 @@ export default function GroupOrderPage() {
                 {group.status === 'LOCKED' && (
                   <Link
                     href="/"
-                    className="block w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[13.5px] text-center"
+                    className="block w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[13.5px] text-center"
                   >
                     Locked — Open Cart on Genie to Confirm Order
                   </Link>
                 )}
 
-                <p className="text-[11.5px] text-[#6B5D52] leading-snug">
+                <p className="text-[11.5px] text-[var(--tg-text-soft)] leading-relaxed">
                   Per-member guardrails are enforced on the server: every friend&apos;s dish is checked
-                  against <strong>their own</strong> diet and blocked allergens before being added.
+                  against <strong className="text-[var(--tg-text)]">their own</strong> diet and blocked allergens before being added.
                 </p>
               </div>
             </aside>

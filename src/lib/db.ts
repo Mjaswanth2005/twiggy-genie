@@ -72,24 +72,60 @@ function normalizeStmt(stmt: string | DbStatement): { sql: string; args: Array<s
 
 function getPostgresUrl(): string | null {
   const url = process.env.SUPABASE_DB_URL?.trim() || process.env.DATABASE_URL?.trim() || '';
-  if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
-    return url;
+  if (!url.startsWith('postgres://') && !url.startsWith('postgresql://')) {
+    return null;
   }
-  return null;
+  // Automatically switch Supabase Session Pooler (:5432, max 15 clients) to Transaction Pooler (:6543)
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.endsWith('pooler.supabase.com') && (!parsed.port || parsed.port === '5432')) {
+      parsed.port = '6543';
+      return parsed.toString();
+    }
+  } catch {
+    // Keep original connection string if URL parsing fails
+  }
+  return url;
 }
 
 export function getActiveDbDialect(): 'postgres' | 'sqlite' {
   return getPostgresUrl() ? 'postgres' : 'sqlite';
 }
 
+function isTransientPgPoolError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /EMAXCONNSESSION|max clients reached|too many clients|timeout exceeded when trying to connect|Connection terminated unexpectedly|ECONNRESET/i.test(
+    msg
+  );
+}
+
+async function withPgRetry<T>(fn: () => Promise<T>, maxAttempts = 4): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientPgPoolError(err) || attempt === maxAttempts) {
+        throw err;
+      }
+      const delayMs = 60 * attempt + Math.floor(Math.random() * 60);
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr;
+}
+
 function createPgAdapter(connectionString: string): DbAdapter {
   const isSupabase = connectionString.includes('supabase.');
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
   const pool = new Pool({
     connectionString,
     ssl: isSupabase || process.env.PGSSLMODE === 'require' ? { rejectUnauthorized: false } : undefined,
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: isServerless ? 2 : 10,
+    idleTimeoutMillis: isServerless ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: isServerless,
   });
 
   async function runQuery(client: Pool | PoolClient, stmt: string | DbStatement): Promise<DbResult> {
@@ -104,9 +140,9 @@ function createPgAdapter(connectionString: string): DbAdapter {
 
   return {
     dialect: 'postgres',
-    execute: (stmt) => runQuery(pool, stmt),
+    execute: (stmt) => withPgRetry(() => runQuery(pool, stmt)),
     batch: async (stmts) => {
-      const client = await pool.connect();
+      const client = await withPgRetry(() => pool.connect());
       const results: DbResult[] = [];
       try {
         await client.query('BEGIN');
@@ -123,9 +159,14 @@ function createPgAdapter(connectionString: string): DbAdapter {
       }
     },
     transaction: async () => {
-      const client = await pool.connect();
+      const client = await withPgRetry(() => pool.connect());
       let finished = false;
-      await client.query('BEGIN');
+      try {
+        await client.query('BEGIN');
+      } catch (err) {
+        client.release();
+        throw err;
+      }
       return {
         execute: (stmt) => runQuery(client, stmt),
         commit: async () => {
@@ -550,10 +591,15 @@ export async function getDb(): Promise<DbAdapter> {
       const pgUrl = getPostgresUrl();
       if (pgUrl) {
         const adapter = createPgAdapter(pgUrl);
-        await adapter.batch(buildSchemaStatements('postgres'), 'write');
-        await seedIfNeeded(adapter);
-        adapterInstance = adapter;
-        return adapter;
+        try {
+          await adapter.batch(buildSchemaStatements('postgres'), 'write');
+          await seedIfNeeded(adapter);
+          adapterInstance = adapter;
+          return adapter;
+        } catch (err) {
+          await adapter.close().catch(() => {});
+          throw err;
+        }
       }
 
       const url = resolveLibsqlUrl();

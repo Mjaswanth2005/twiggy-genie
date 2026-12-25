@@ -15,6 +15,8 @@ import {
   Terminal,
   Mic,
   MicOff,
+  AudioLines,
+  ArrowUp,
   Volume2,
   VolumeX,
   UtensilsCrossed,
@@ -78,6 +80,36 @@ interface UsualOrder {
 
 const TOKEN_KEY = 'twiggy_bearer_token';
 const SESSION_KEY = 'twiggy_chat_session';
+
+interface BrowserSpeechRecognitionResultEvent {
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      0?: { transcript?: string };
+    };
+  };
+}
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((ev: BrowserSpeechRecognitionResultEvent) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
+
+function joinVoiceText(base: string, spoken: string): string {
+  const b = base.trim();
+  const s = spoken.trim();
+  if (!b) return s;
+  if (!s) return b;
+  return `${b} ${s}`;
+}
 
 function getTimeOfDayGreeting(): { label: string; chips: string[] } {
   const hour = new Date().getHours();
@@ -166,16 +198,30 @@ export default function TwiggyGeniePage() {
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [expandedToolJson, setExpandedToolJson] = useState<Record<string, boolean>>({});
   const [listening, setListening] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<'dictate' | 'handsfree' | null>(null);
   const [transcribing, setTranscribing] = useState(false);
   const [speakOut, setSpeakOut] = useState(false);
+  const [chatLang, setChatLang] = useState<'english' | 'hinglish'>('english');
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
   const [previewCard, setPreviewCard] = useState<OrderPreviewDTO | null>(null);
   const [hvChallenge, setHvChallenge] = useState<{ confirmation_id: string; high_value_token?: string } | null>(null);
   const [connError, setConnError] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composerMenuRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const voiceBaseTextRef = useRef<string>('');
+  const voiceIntentRef = useRef<'dictate' | 'handsfree'>('dictate');
+  const hasBrowserSpeechRef = useRef<boolean>(false);
+  const interimIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const interimBusyRef = useRef<boolean>(false);
+  const dictationCancelledRef = useRef<boolean>(false);
+  const latestInputRef = useRef<string>('');
+  const chatLangRef = useRef<'english' | 'hinglish'>('english');
   const speakOutRef = useRef(false);
   const pendingVoiceReplyRef = useRef(false);
   const sendMessageRef = useRef<(textOverride?: string) => Promise<void>>(async () => {});
@@ -312,6 +358,51 @@ export default function TwiggyGeniePage() {
     },
     { scope: pageRef, dependencies: [toast?.text] }
   );
+
+  useEffect(() => {
+    latestInputRef.current = input;
+    const el = inputRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 136)}px`;
+    }
+  }, [input]);
+
+  useEffect(() => {
+    chatLangRef.current = chatLang;
+  }, [chatLang]);
+
+  useEffect(() => {
+    if (!composerMenuOpen) return;
+    function onDocClick(ev: MouseEvent) {
+      if (composerMenuRef.current && !composerMenuRef.current.contains(ev.target as Node)) {
+        setComposerMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [composerMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      dictationCancelledRef.current = true;
+      if (interimIntervalRef.current) clearInterval(interimIntervalRef.current);
+      try {
+        speechRecRef.current?.abort?.();
+        speechRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   function showToast(type: 'ok' | 'err', text: string) {
     setToast({ type, text });
@@ -597,16 +688,53 @@ export default function TwiggyGeniePage() {
     }
   }
 
-  async function toggleVoice() {
-    if (typeof window === 'undefined' || transcribing) return;
+  function cleanupLiveSpeechHelpers() {
+    if (interimIntervalRef.current) {
+      clearInterval(interimIntervalRef.current);
+      interimIntervalRef.current = null;
+    }
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.onresult = null;
+        speechRecRef.current.onerror = null;
+        speechRecRef.current.onend = null;
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+    }
+  }
 
-    // Stop active recording -> transcribe via server Groq Whisper -> send to Genie
-    if (listening && mediaRecorderRef.current) {
+  function stopVoiceRecording(cancel = false) {
+    if (cancel) {
+      dictationCancelledRef.current = true;
+    }
+    cleanupLiveSpeechHelpers();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
       } catch {
         setListening(false);
+        setVoiceMode(null);
       }
+    } else {
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      setListening(false);
+      setVoiceMode(null);
+    }
+  }
+
+  async function toggleVoice(requestedMode: 'dictate' | 'handsfree' = 'dictate') {
+    if (typeof window === 'undefined' || transcribing) return;
+
+    // Stop active recording -> finalize live transcript in the chat box (and send only in handsfree mode)
+    if (listening && mediaRecorderRef.current) {
+      voiceIntentRef.current = requestedMode === 'handsfree' || voiceIntentRef.current === 'handsfree'
+        ? 'handsfree'
+        : 'dictate';
+      stopVoiceRecording(false);
       return;
     }
 
@@ -619,7 +747,7 @@ export default function TwiggyGeniePage() {
       return;
     }
 
-    // Unlock SpeechSynthesis inside the mic tap gesture so Genie can speak the reply back
+    // Unlock SpeechSynthesis inside the tap gesture so Genie can speak the reply back
     if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -628,6 +756,12 @@ export default function TwiggyGeniePage() {
         // ignore
       }
     }
+
+    dictationCancelledRef.current = false;
+    hasBrowserSpeechRef.current = false;
+    interimBusyRef.current = false;
+    voiceBaseTextRef.current = input.trim();
+    voiceIntentRef.current = requestedMode;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -652,28 +786,70 @@ export default function TwiggyGeniePage() {
         }
       };
 
-      recorder.onstop = async () => {
-        setListening(false);
-        stream.getTracks().forEach((t) => t.stop());
-        mediaStreamRef.current = null;
+      // Layer A: Instant browser Web Speech API preview directly into the chat input box (silent on unsupported/network errors)
+      const SpeechCtor = (
+        window as unknown as {
+          SpeechRecognition?: new () => BrowserSpeechRecognition;
+          webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+        }
+      ).SpeechRecognition ||
+        (
+          window as unknown as {
+            webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+          }
+        ).webkitSpeechRecognition;
 
-        const chunks = audioChunksRef.current;
-        audioChunksRef.current = [];
-        if (chunks.length === 0) {
-          showToast('err', 'No audio captured — tap mic, speak, then tap mic again to send.');
+      if (SpeechCtor) {
+        try {
+          const rec = new SpeechCtor();
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.lang = 'en-IN';
+          rec.onresult = (ev) => {
+            if (dictationCancelledRef.current) return;
+            const parts: string[] = [];
+            for (let i = 0; i < ev.results.length; i++) {
+              const t = ev.results[i]?.[0]?.transcript;
+              if (t) parts.push(t);
+            }
+            const spoken = parts.join(' ').replace(/\s+/g, ' ').trim();
+            if (spoken) {
+              hasBrowserSpeechRef.current = true;
+              setInput(joinVoiceText(voiceBaseTextRef.current, spoken));
+            }
+          };
+          rec.onerror = () => {
+            // Silently fall back to Groq Whisper live chunking without showing error toasts
+            try {
+              rec.stop();
+            } catch {
+              // ignore
+            }
+          };
+          rec.start();
+          speechRecRef.current = rec;
+        } catch {
+          speechRecRef.current = null;
+        }
+      }
+
+      // Layer B: Progressive Groq Whisper snapshots every ~2.2s so words appear live in the box even in Brave/Firefox
+      interimIntervalRef.current = setInterval(async () => {
+        if (
+          dictationCancelledRef.current ||
+          hasBrowserSpeechRef.current ||
+          interimBusyRef.current ||
+          audioChunksRef.current.length < 2
+        ) {
           return;
         }
-
-        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-        if (blob.size < 400) {
-          showToast('err', 'Recording too short — speak your order and tap mic again.');
-          return;
-        }
-
-        setTranscribing(true);
+        const snap = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (snap.size < 1200) return;
+        interimBusyRef.current = true;
         try {
           const fd = new FormData();
-          fd.append('audio', blob, 'voice-order.webm');
+          fd.append('audio', snap, 'voice-live.webm');
+          fd.append('lang', chatLangRef.current);
           const res = await fetch('/api/voice/transcribe', {
             method: 'POST',
             headers: {
@@ -681,35 +857,119 @@ export default function TwiggyGeniePage() {
             },
             body: fd,
           });
-          const json = await res.json();
-          if (!res.ok) {
-            throw new Error(json.error ?? `Transcription error (${res.status})`);
+          if (res.ok && !dictationCancelledRef.current && mediaRecorderRef.current === recorder) {
+            const json = await res.json();
+            const partial = String(json.text ?? '').trim();
+            if (partial && !hasBrowserSpeechRef.current) {
+              setInput(joinVoiceText(voiceBaseTextRef.current, partial));
+            }
           }
-          const transcript = String(json.text ?? '').trim();
-          if (!transcript) {
+        } catch {
+          // ignore transient interim failure; final stop handles full transcript
+        } finally {
+          interimBusyRef.current = false;
+        }
+      }, 2200);
+
+      recorder.onstop = async () => {
+        cleanupLiveSpeechHelpers();
+        setListening(false);
+        setVoiceMode(null);
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+
+        if (dictationCancelledRef.current) {
+          audioChunksRef.current = [];
+          return;
+        }
+
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        const liveCaptured = latestInputRef.current.trim();
+        const hadNewBrowserSpeech =
+          hasBrowserSpeechRef.current && liveCaptured.length > voiceBaseTextRef.current.length;
+
+        if (chunks.length === 0) {
+          if (!hadNewBrowserSpeech) {
+            showToast('err', 'No audio captured — tap mic, speak, then tap again.');
+          }
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 400 && !hadNewBrowserSpeech) {
+          showToast('err', 'Recording too short — speak your order and tap again.');
+          return;
+        }
+
+        setTranscribing(true);
+        try {
+          let spokenFinal = '';
+          if (blob.size >= 400) {
+            const fd = new FormData();
+            fd.append('audio', blob, 'voice-order.webm');
+            fd.append('lang', chatLangRef.current);
+            const res = await fetch('/api/voice/transcribe', {
+              method: 'POST',
+              headers: {
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              body: fd,
+            });
+            const json = await res.json();
+            if (res.ok) {
+              spokenFinal = String(json.text ?? '').trim();
+            } else if (!hadNewBrowserSpeech) {
+              throw new Error(json.error ?? `Transcription error (${res.status})`);
+            }
+          }
+
+          const finalInputText = spokenFinal
+            ? joinVoiceText(voiceBaseTextRef.current, spokenFinal)
+            : liveCaptured;
+
+          if (!finalInputText) {
             showToast('err', 'Could not catch any words — please try again.');
             return;
           }
-          setInput(transcript);
-          pendingVoiceReplyRef.current = true;
-          await sendMessageRef.current(transcript);
+
+          // Keep spoken text visible in the chat box
+          setInput(finalInputText);
+          setTimeout(() => {
+            const el = inputRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(finalInputText.length, finalInputText.length);
+            }
+          }, 0);
+
+          if (voiceIntentRef.current === 'handsfree') {
+            pendingVoiceReplyRef.current = true;
+            await new Promise((r) => setTimeout(r, 180));
+            await sendMessageRef.current(finalInputText);
+          }
         } catch (err) {
-          showToast('err', err instanceof Error ? err.message : 'Voice transcription failed.');
+          if (!hadNewBrowserSpeech) {
+            showToast('err', err instanceof Error ? err.message : 'Voice transcription failed.');
+          }
         } finally {
           setTranscribing(false);
         }
       };
 
       recorder.onerror = () => {
+        cleanupLiveSpeechHelpers();
         setListening(false);
+        setVoiceMode(null);
         stream.getTracks().forEach((t) => t.stop());
         showToast('err', 'Microphone recording error. Please retry.');
       };
 
       recorder.start(250);
       setListening(true);
-      showToast('ok', 'Listening — speak your order, then tap the red mic to send.');
+      setVoiceMode(requestedMode);
     } catch (err) {
+      cleanupLiveSpeechHelpers();
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         showToast('err', 'Microphone permission denied. Allow mic access in browser settings.');
@@ -722,6 +982,9 @@ export default function TwiggyGeniePage() {
   }
 
   async function sendMessage(textOverride?: string) {
+    if (listening) {
+      stopVoiceRecording(true);
+    }
     const msg = (textOverride ?? input).trim();
     if (!msg || sending) return;
     setInput('');
@@ -1406,55 +1669,207 @@ export default function TwiggyGeniePage() {
             </div>
           )}
 
-          {/* Composer */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendMessage();
-            }}
-            className="p-3 border-t border-[#EFE6DA] bg-white flex items-center gap-2"
-          >
-            <button
-              type="button"
-              onClick={toggleVoice}
-              disabled={sending || transcribing}
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
+          {/* Composer — Claude-style two-tier chat box with live voice dictation */}
+          <div className="p-3 pt-2 bg-white border-t border-[#EFE6DA]">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendMessage();
+              }}
+              className={`relative rounded-[20px] border transition-all shadow-xs ${
                 listening
-                  ? 'bg-red-600 text-white animate-pulse'
-                  : 'bg-[#F5EFE6] hover:bg-[#EAE0D2] text-[#4A3D34]'
+                  ? 'border-[#E85D04] bg-[#FFFDF9] ring-2 ring-[#E85D04]/15'
+                  : 'border-[#DDD2C4] bg-[#FAF7F2] focus-within:border-[#C2410C] focus-within:bg-white'
               }`}
-              title={
-                transcribing
-                  ? 'Transcribing voice...'
-                  : listening
-                    ? 'Stop & send voice order'
-                    : 'Voice ordering (tap to record, tap again to send)'
-              }
             >
-              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={sending || transcribing}
-              placeholder={
-                transcribing
-                  ? 'Transcribing your voice...'
-                  : listening
-                    ? 'Recording... speak your order, then tap red mic to send'
-                    : 'Try: "spicy veg under ₹300 in 30 min, no peanuts" or "make it two"'
-              }
-              className="flex-1 px-4 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E2D6C7] text-[13.5px] focus:outline-none focus:border-[#E85D04] focus:bg-white transition-colors"
-            />
-            <button
-              type="submit"
-              disabled={sending || !input.trim()}
-              className="px-4 h-10 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white font-semibold text-[13px] inline-flex items-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-              <span className="hidden sm:inline">Send</span>
-            </button>
-          </form>
+              {(listening || transcribing) && (
+                <div className="px-4 pt-2.5 flex items-center justify-between text-[11px] font-semibold">
+                  <span className="inline-flex items-center gap-1.5 text-[#C2410C]">
+                    <span className={`w-2 h-2 rounded-full ${listening ? 'bg-red-600 animate-ping' : 'bg-amber-500 animate-pulse'}`} />
+                    {transcribing
+                      ? 'Refining words in chat box…'
+                      : voiceMode === 'handsfree'
+                        ? 'Voice order live — speak now, tap waveform to send'
+                        : 'Listening live — whatever you speak appears below'}
+                  </span>
+                  {listening && (
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(true)}
+                      className="text-[#7D6E62] hover:text-[#1C1613] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (input.trim() && !sending) {
+                      sendMessage();
+                    }
+                  }
+                }}
+                disabled={sending || transcribing}
+                placeholder={
+                  transcribing
+                    ? 'Finalizing your spoken text…'
+                    : listening
+                      ? 'Speak now — your words will appear right here…'
+                      : chatLang === 'hinglish'
+                        ? 'Boliye ya likhiye: "ek spicy veg meal ₹300 ke andar, no peanuts"...'
+                        : 'How can I help you today? Speak or type your order...'
+                }
+                className="w-full px-4 pt-3 pb-1.5 bg-transparent text-[14px] text-[#1C1613] placeholder:text-[#8B7B6E] resize-none focus:outline-none leading-relaxed max-h-[136px] overflow-y-auto"
+              />
+
+              {/* Bottom action row inside composer card */}
+              <div className="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <div ref={composerMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setComposerMenuOpen((o) => !o)}
+                      className="w-8 h-8 rounded-xl hover:bg-[#EFE6DA] text-[#5C4E44] hover:text-[#1C1613] flex items-center justify-center transition-colors cursor-pointer"
+                      title="Quick prompts & actions"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                    {composerMenuOpen && (
+                      <div className="absolute bottom-10 left-0 z-30 w-64 rounded-xl bg-white border border-[#E2D6C7] shadow-lg p-1.5 text-[12px]">
+                        {[
+                          'Order something spicy under ₹300 in 30 min, no peanuts',
+                          'Get me a light Jain lunch',
+                          'Suggest hot food for today’s weather',
+                          ...(usuals.length > 0 ? ['Order my usual'] : []),
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setInput(preset);
+                              setComposerMenuOpen(false);
+                              inputRef.current?.focus();
+                            }}
+                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#FAF7F2] text-[#2F2621] font-medium cursor-pointer"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                        {input.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInput('');
+                              setComposerMenuOpen(false);
+                              inputRef.current?.focus();
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 mt-1 border-t border-[#F2EAE0] text-red-700 hover:bg-red-50 rounded-b-lg font-medium cursor-pointer"
+                          >
+                            Clear box
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Segmented English | Hinglish toggle pill */}
+                  <div className="inline-flex items-center rounded-xl bg-[#EFE6DA]/80 p-0.5 border border-[#E2D6C7]/70">
+                    <button
+                      type="button"
+                      onClick={() => setChatLang('english')}
+                      className={`px-2.5 py-1 rounded-[10px] text-[12px] font-semibold transition-all cursor-pointer ${
+                        chatLang === 'english'
+                          ? 'bg-white text-[#1C1613] shadow-xs'
+                          : 'text-[#6B5D52] hover:text-[#1C1613]'
+                      }`}
+                    >
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatLang('hinglish')}
+                      className={`px-2.5 py-1 rounded-[10px] text-[12px] font-semibold transition-all cursor-pointer ${
+                        chatLang === 'hinglish'
+                          ? 'bg-white text-[#1C1613] shadow-xs'
+                          : 'text-[#6B5D52] hover:text-[#1C1613]'
+                      }`}
+                    >
+                      Hinglish
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="hidden sm:inline text-[12px] font-medium text-[#7D6E62] mr-1">
+                    Genie <span className="text-[#A39385]">Mastra</span>
+                  </span>
+
+                  {/* Mic: live dictation into the chat box (text stays visible in box) */}
+                  <button
+                    type="button"
+                    onClick={() => toggleVoice('dictate')}
+                    disabled={sending || transcribing}
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 ${
+                      listening && voiceMode === 'dictate'
+                        ? 'bg-red-600 text-white animate-pulse'
+                        : 'hover:bg-[#EFE6DA] text-[#5C4E44] hover:text-[#1C1613]'
+                    }`}
+                    title={
+                      listening && voiceMode === 'dictate'
+                        ? 'Stop dictation (keeps words in box)'
+                        : 'Dictate into chat box (live text)'
+                    }
+                  >
+                    {listening && voiceMode === 'dictate' ? (
+                      <MicOff className="w-4 h-4" />
+                    ) : (
+                      <Mic className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  {/* Waveform: hands-free voice order (shows live in box, then sends & speaks reply) */}
+                  <button
+                    type="button"
+                    onClick={() => toggleVoice('handsfree')}
+                    disabled={sending || transcribing}
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 ${
+                      listening && voiceMode === 'handsfree'
+                        ? 'bg-[#C2410C] text-white animate-pulse'
+                        : 'hover:bg-[#EFE6DA] text-[#5C4E44] hover:text-[#1C1613]'
+                    }`}
+                    title={
+                      listening && voiceMode === 'handsfree'
+                        ? 'Stop & send voice order'
+                        : 'Hands-free voice order (live text → auto-send & speak reply)'
+                    }
+                  >
+                    <AudioLines className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={sending || !input.trim()}
+                    className={`w-8 h-8 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 ${
+                      input.trim() && !sending
+                        ? 'bg-[#C2410C] hover:bg-[#9A3412] text-white'
+                        : 'bg-[#E6DCD0] text-[#7D6E62]'
+                    }`}
+                    title="Send message"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
         </section>
 
         {/* RIGHT: Live Cart / Explore / Orders */}

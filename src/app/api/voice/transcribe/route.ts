@@ -24,6 +24,7 @@ export async function POST(req: Request) {
 
     const form = await req.formData();
     const audio = form.get('audio');
+    const langMode = String(form.get('lang') ?? 'english').toLowerCase();
     if (!(audio instanceof Blob) || audio.size === 0) {
       return NextResponse.json(
         { error: 'No audio recording received.', code: 'VALIDATION_ERROR' },
@@ -42,9 +43,14 @@ export async function POST(req: Request) {
     groqForm.append('file', audio, `voice-order.${ext}`);
     groqForm.append('model', 'whisper-large-v3-turbo');
     groqForm.append('response_format', 'json');
+    if (langMode === 'english') {
+      groqForm.append('language', 'en');
+    }
     groqForm.append(
       'prompt',
-      'Indian food delivery order in English or Hinglish. Dishes like paneer, biryani, masala dosa, pav bhaji, chole bhature, idli, under 300 rupees, no peanuts, vegetarian, Jain.'
+      langMode === 'hinglish'
+        ? 'Indian food delivery order in Hinglish (Hindi + English mix written in Latin script). Words like bhai, ek plate, paneer, biryani, masala dosa, teekha, mirchi, kam spicy, 300 rupaye ke andar, no peanuts, haan kar do, veg, Jain.'
+        : 'Indian food delivery order in English or Hinglish. Dishes like paneer, biryani, masala dosa, pav bhaji, chole bhature, idli, under 300 rupees, no peanuts, vegetarian, Jain.'
     );
 
     const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {

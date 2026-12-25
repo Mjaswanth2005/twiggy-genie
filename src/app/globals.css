@@ -1,8 +1,71 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-sans), "Edu VIC WA NT Hand", cursive, sans-serif;
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-edu), "Edu VIC WA NT Hand", cursive, sans-serif;
   --font-mono: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --tg-bg: #FAF9F9;
+  --tg-surface: #FFFFFF;
+  --tg-surface-subtle: #F4F2EE;
+  --tg-surface-elevated: #FCFBF9;
+  --tg-border: #E5E0D8;
+  --tg-border-strong: #D4CCC0;
+  --tg-text: #111827;
+  --tg-text-muted: #4B5563;
+  --tg-text-soft: #6B7280;
+  --tg-accent: #C2410C;
+  --tg-accent-bright: #F97316;
+  --tg-accent-hover: #9A3412;
+  --tg-accent-soft: #FFF1E6;
+  --tg-accent-text: #9A3412;
+  --tg-dark-pill: #191C21;
+  --tg-dark-pill-hover: #272B33;
+  --tg-dark-pill-text: #FFFFFF;
+  --tg-code-bg: #F3EFE9;
+  --tg-code-text: #9A3412;
+  --tg-quote-bg: #FFF5EB;
+  --tg-quote-border: #F5CBA3;
+  --tg-quote-text: #7C2D12;
+  --tg-header-bg: rgba(250, 249, 249, 0.86);
+  --tg-user-bubble: #191C21;
+  --tg-user-bubble-text: #FFFFFF;
+  --tg-assistant-bubble: #F6F4F0;
+  --tg-scroll-thumb: #D1C8BC;
+  --tg-scroll-hover: #B4A899;
+}
+
+html[data-theme="dark"] {
+  --tg-bg: #0A0A0C;
+  --tg-surface: #121317;
+  --tg-surface-subtle: #181A20;
+  --tg-surface-elevated: #1D2028;
+  --tg-border: #242731;
+  --tg-border-strong: #353947;
+  --tg-text: #F9FAFB;
+  --tg-text-muted: #A1A1AA;
+  --tg-text-soft: #71717A;
+  --tg-accent: #F97316;
+  --tg-accent-bright: #FB923C;
+  --tg-accent-hover: #EA580C;
+  --tg-accent-soft: rgba(249, 115, 22, 0.14);
+  --tg-accent-text: #FDBA74;
+  --tg-dark-pill: #F97316;
+  --tg-dark-pill-hover: #EA580C;
+  --tg-dark-pill-text: #0A0A0C;
+  --tg-code-bg: #1F222C;
+  --tg-code-text: #FDBA74;
+  --tg-quote-bg: rgba(249, 115, 22, 0.1);
+  --tg-quote-border: rgba(251, 146, 60, 0.35);
+  --tg-quote-text: #FED7AA;
+  --tg-header-bg: rgba(10, 10, 12, 0.84);
+  --tg-user-bubble: #F97316;
+  --tg-user-bubble-text: #0A0A0C;
+  --tg-assistant-bubble: #181A20;
+  --tg-scroll-thumb: #2D313D;
+  --tg-scroll-hover: #44495A;
 }
 
 * {
@@ -13,11 +76,16 @@ html,
 body {
   margin: 0;
   padding: 0;
-  font-family: var(--font-sans), "Edu VIC WA NT Hand", cursive, sans-serif;
+  font-family: var(--font-sans);
+  background-color: var(--tg-bg);
+  color: var(--tg-text);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.font-display {
+  font-family: var(--font-display);
   letter-spacing: 0.015em;
-  word-spacing: 0.12em;
-  background-color: #faf7f2;
-  color: #1c1613;
+  word-spacing: 0.08em;
 }
 
 button,
@@ -27,7 +95,44 @@ textarea {
   font-family: inherit;
 }
 
-/* Subtle warm scrollbars */
+/* Aura-inspired progressive blur & hairline framing */
+.aura-header-blur {
+  background: var(--tg-header-bg);
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+}
+
+.aura-card {
+  background-color: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.aura-card:hover {
+  border-color: var(--tg-border-strong);
+}
+
+.aura-border-glow {
+  position: relative;
+  background:
+    linear-gradient(var(--tg-surface), var(--tg-surface)) padding-box,
+    linear-gradient(135deg, rgba(249, 115, 22, 0.45), rgba(148, 163, 184, 0.18), rgba(249, 115, 22, 0.25)) border-box;
+  border: 1px solid transparent;
+}
+
+.aura-rail-container {
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+}
+
+@media (min-width: 1280px) {
+  .aura-rail-container {
+    border-left-color: var(--tg-border);
+    border-right-color: var(--tg-border);
+  }
+}
+
+/* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -36,9 +141,9 @@ textarea {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d8cdc0;
+  background: var(--tg-scroll-thumb);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #bcae9d;
+  background: var(--tg-scroll-hover);
 }

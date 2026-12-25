@@ -37,6 +37,8 @@ import { MarkdownText } from '@/components/MarkdownText';
 import { OrderTracker } from '@/components/OrderTracker';
 import { McpConnectModal, ProfileAuthModal } from '@/components/Modals';
 import { AuthGate } from '@/components/AuthGate';
+import { ThemeToggle } from '@/components/ThemeToggle';
+import { getCuisineVisual } from '@/lib/cuisine-visuals';
 import { Flip, gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
 import type { CityWeatherInfo, WeatherKind, WeatherSuggestionItem } from '@/lib/weather';
 import {
@@ -1262,10 +1264,10 @@ export default function TwiggyGeniePage() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center p-4">
-        <div className="rounded-2xl bg-white border border-[#E6DACB] px-6 py-5 shadow-xs text-center">
-          <UtensilsCrossed className="w-7 h-7 text-[#E85D04] mx-auto mb-2 animate-pulse" />
-          <p className="font-bold text-[15px] text-[#1C1613]">Checking your Twiggy Genie session...</p>
+      <div className="min-h-screen bg-[var(--tg-bg)] flex items-center justify-center p-4">
+        <div className="rounded-2xl aura-card px-6 py-5 shadow-xs text-center">
+          <UtensilsCrossed className="w-7 h-7 text-[var(--tg-accent)] mx-auto mb-2 animate-pulse" />
+          <p className="font-bold text-[15px] text-[var(--tg-text)]">Checking your Twiggy Genie session...</p>
         </div>
       </div>
     );
@@ -1284,14 +1286,14 @@ export default function TwiggyGeniePage() {
   }
 
   return (
-    <div ref={pageRef} className="min-h-screen flex flex-col bg-[#FAF7F2]">
+    <div ref={pageRef} className="min-h-screen flex flex-col bg-[var(--tg-bg)] text-[var(--tg-text)]">
       {/* Toast */}
       {toast && (
         <div
           data-gsap-toast
           className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg border text-[13px] font-semibold flex items-center gap-2 max-w-sm ${
             toast.type === 'ok'
-              ? 'bg-[#1C1613] text-white border-[#3A2E27]'
+              ? 'bg-[#191C21] text-white border-white/15'
               : 'bg-red-600 text-white border-red-700'
           }`}
         >
@@ -1304,52 +1306,55 @@ export default function TwiggyGeniePage() {
         </div>
       )}
 
-      {/* Header */}
-      <header data-gsap-header className="sticky top-0 z-30 bg-[#FAF7F2]/92 backdrop-blur-md border-b border-[#E8DFD3]">
+      {/* Header — Aura progressive blur + hairline structural rail */}
+      <header data-gsap-header className="sticky top-0 z-30 aura-header-blur border-b border-[var(--tg-border)]">
         <div className="max-w-[1440px] mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#E85D04] text-white flex items-center justify-center shadow-sm shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--tg-accent)] text-white flex items-center justify-center shadow-xs shrink-0">
               <UtensilsCrossed className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-[17px] tracking-tight text-[#1C1613]">
-                  Twiggy <span className="text-[#C2410C]">Genie</span>
+                <span className="font-display font-bold text-[19px] leading-none text-[var(--tg-text)]">
+                  Twiggy <span className="text-[var(--tg-accent)]">Genie</span>
                 </span>
-                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#1C1613] text-[#FFAD70]">
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[var(--tg-dark-pill)] text-[var(--tg-dark-pill-text)]">
                   MCP /mcp
                 </span>
-                <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EFE6DA] text-[#5C4E44]">
+                <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)] text-[var(--tg-text-muted)]">
                   {agentInfo.mode === 'mastra-live'
                     ? `Mastra · ${agentInfo.model}`
                     : 'Mastra (add GROQ_API_KEY)'}
                   {agentInfo.db_dialect === 'postgres' ? ' · Supabase' : ''}
                 </span>
               </div>
-              <p className="text-[11px] text-[#7D6E62] truncate hidden sm:block">
+              <p className="text-[11px] text-[var(--tg-text-soft)] truncate hidden sm:block">
                 120 restaurants · 3,000 dishes · 6 cities · Guardrails enforced in server code
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle />
             <button
               onClick={() => setProfileOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E2D6C7] hover:border-[#E85D04] text-[12px] font-semibold text-[#1C1613] shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--tg-surface)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[12px] font-semibold text-[var(--tg-text)] shadow-xs cursor-pointer"
               title="Open Auth (Sign Up / Log In) & Safety Profile"
             >
-              <MapPin className="w-3.5 h-3.5 text-[#E85D04]" />
+              <MapPin className="w-3.5 h-3.5 text-[var(--tg-accent)]" />
               {user ? (
                 <>
                   <span>{user.city}</span>
-                  <span className="text-[#C7B9AA]">|</span>
-                  <span className="uppercase text-[11px] text-emerald-700">{user.diet}</span>
+                  <span className="text-[var(--tg-border-strong)]">|</span>
+                  <span className="uppercase font-mono text-[10.5px] text-emerald-600 font-semibold">
+                    {user.diet}
+                  </span>
                   {user.allergens.length > 0 && (
-                    <span className="hidden sm:inline text-[11px] px-1.5 py-0.2 rounded-full bg-red-50 text-red-700 border border-red-200">
+                    <span className="hidden sm:inline font-mono text-[10.5px] px-1.5 py-0.2 rounded-full bg-red-500/10 text-red-500 border border-red-500/25">
                       no {user.allergens.join(', ')}
                     </span>
                   )}
-                  <span className="hidden md:inline text-[#7D6E62]">· Profile / Auth</span>
+                  <span className="hidden md:inline text-[var(--tg-text-soft)]">· Profile</span>
                 </>
               ) : (
                 <span>Sign In / Profile</span>
@@ -1357,9 +1362,9 @@ export default function TwiggyGeniePage() {
             </button>
             <button
               onClick={() => setMcpOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1C1613] hover:bg-[#322822] text-white text-[12px] font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--tg-dark-pill)] hover:bg-[var(--tg-dark-pill-hover)] text-[var(--tg-dark-pill-text)] text-[12px] font-semibold cursor-pointer"
             >
-              <Terminal className="w-3.5 h-3.5 text-[#FF9F5A]" />
+              <Terminal className="w-3.5 h-3.5 text-[#FB923C]" />
               <span className="hidden sm:inline">Connect MCP</span>
             </button>
           </div>
@@ -1367,10 +1372,10 @@ export default function TwiggyGeniePage() {
       </header>
 
       {connError && (
-        <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-[12.5px] text-red-800">
+        <div className="bg-red-500/10 border-b border-red-500/25 px-4 py-2.5 text-[12.5px] text-red-500">
           <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 font-medium">
-              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+              <ShieldAlert className="w-4 h-4 shrink-0" />
               {connError}
             </span>
             <button
@@ -1383,26 +1388,28 @@ export default function TwiggyGeniePage() {
         </div>
       )}
 
-      {/* Main 2-column workspace */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+      {/* Main 2-column Aura workspace */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto aura-rail-container px-4 lg:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
         {/* LEFT: Genie Chat */}
-        <section data-gsap-panel className="lg:col-span-7 xl:col-span-8 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
+        <section data-gsap-panel className="lg:col-span-7 xl:col-span-8 flex flex-col aura-card rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
           {/* Chat toolbar */}
-          <div className="px-4 py-3 border-b border-[#F2EAE0] flex items-center justify-between gap-2 bg-[#FCF9F4]">
+          <div className="px-4 py-3 border-b border-[var(--tg-border)] flex items-center justify-between gap-2 bg-[var(--tg-surface-elevated)]">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#E85D04]" />
-              <span className="font-bold text-[13.5px] text-[#1C1613]">Genie Assistant</span>
-              <span className="text-[11px] text-[#7D6E62]">English · Hinglish · Voice</span>
+              <Sparkles className="w-4 h-4 text-[var(--tg-accent)]" />
+              <span className="font-bold text-[13.5px] text-[var(--tg-text)]">Genie Assistant</span>
+              <span className="text-[11px] font-mono text-[var(--tg-text-soft)]">
+                English · Hinglish · Live Voice
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 onClick={toggleVoiceOut}
-                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer ${
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border cursor-pointer transition-colors ${
                   speakOut
-                    ? 'bg-[#E85D04] text-white border-[#E85D04]'
-                    : 'bg-white text-[#6B5D52] border-[#E2D6C7]'
+                    ? 'bg-[var(--tg-accent)] text-white border-[var(--tg-accent)]'
+                    : 'bg-[var(--tg-surface)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)]'
                 }`}
-                title="Read replies aloud (also auto-speaks when you use mic)"
+                title="Read replies aloud (also auto-speaks in hands-free voice mode)"
               >
                 {speakOut ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                 Voice Out
@@ -1414,7 +1421,7 @@ export default function TwiggyGeniePage() {
                   setSuggestions([]);
                   localStorage.removeItem(SESSION_KEY);
                 }}
-                className="text-[11px] font-semibold text-[#7D6E62] hover:text-[#1C1613] px-2 py-1 rounded-lg hover:bg-[#EFE6DA] cursor-pointer"
+                className="text-[11px] font-semibold text-[var(--tg-text-muted)] hover:text-[var(--tg-text)] px-2.5 py-1 rounded-lg hover:bg-[var(--tg-surface-subtle)] cursor-pointer"
               >
                 New Chat
               </button>
@@ -1424,26 +1431,26 @@ export default function TwiggyGeniePage() {
           {/* Chat messages */}
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
             {messages.length === 0 && (
-              <div className="max-w-xl mx-auto py-8 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-[#FFF0E5] text-[#E85D04] flex items-center justify-center mx-auto mb-3">
+              <div className="max-w-xl mx-auto py-6 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[var(--tg-accent-soft)] text-[var(--tg-accent)] flex items-center justify-center mx-auto mb-3 border border-[var(--tg-border)]">
                   <Sparkles className="w-6 h-6" />
                 </div>
-                <h1 ref={heroTitleRef} className="text-[22px] font-extrabold tracking-tight text-[#1C1613]">
+                <h1 ref={heroTitleRef} className="font-display text-[28px] font-bold tracking-tight text-[var(--tg-text)]">
                   {timeGreeting.label}, what are you craving?
                 </h1>
-                <p className="text-[13.5px] text-[#6B5D52] mt-1.5">
-                  Ask in plain English or Hinglish. Every diet, allergen, ₹2,000 confirmation, and
-                  prompt-injection rule is enforced in server code over the exact same{' '}
-                  <code className="font-mono text-[#B84300]">/mcp</code> tools.
+                <p className="text-[13.5px] text-[var(--tg-text-muted)] mt-1.5 leading-relaxed">
+                  Speak or type in English or Hinglish. Every diet, allergen, ₹2,000 challenge, and
+                  prompt-injection rule is enforced in server code over{' '}
+                  <code className="font-mono text-[var(--tg-code-text)] bg-[var(--tg-code-bg)] px-1.5 py-0.5 rounded">/mcp</code>.
                 </p>
 
                 {usuals.length > 0 && (
                   <div className="mt-4">
                     <button
                       onClick={() => sendMessage('Order my usual')}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1C1613] text-white text-[12.5px] font-semibold hover:bg-[#322822] cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--tg-dark-pill)] text-[var(--tg-dark-pill-text)] text-[12.5px] font-semibold hover:opacity-90 cursor-pointer"
                     >
-                      <Star className="w-3.5 h-3.5 text-[#FF9F5A]" />
+                      <Star className="w-3.5 h-3.5 text-[#FB923C]" />
                       Your usual: {usuals[0].dish_name} from {usuals[0].restaurant_name}
                     </button>
                   </div>
@@ -1459,7 +1466,7 @@ export default function TwiggyGeniePage() {
                       data-gsap-chip
                       key={chip}
                       onClick={() => sendMessage(chip.replace(' (allergen check)', ''))}
-                      className="px-3.5 py-2 rounded-full bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E6DACB] hover:border-[#C2410C]/50 text-[12.5px] font-medium text-[#2F2621] transition-colors cursor-pointer"
+                      className="px-3.5 py-2 rounded-full bg-[var(--tg-surface-elevated)] hover:bg-[var(--tg-accent-soft)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[12.5px] font-medium text-[var(--tg-text)] transition-colors cursor-pointer"
                     >
                       {chip}
                     </button>
@@ -1469,21 +1476,21 @@ export default function TwiggyGeniePage() {
                 {weatherInfo && weatherDishes.length > 0 && (
                   <div
                     data-gsap-badge
-                    className="mt-5 rounded-2xl bg-[#FCF9F4] border border-[#E6DACB] p-3.5 text-left"
+                    className="mt-5 rounded-2xl aura-border-glow p-4 text-left"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                       <div className="flex items-center gap-2">
                         {weatherInfo.kind === 'rainy' ? (
-                          <CloudRain className="w-4 h-4 text-[#C2410C]" />
+                          <CloudRain className="w-4 h-4 text-[var(--tg-accent)]" />
                         ) : weatherInfo.kind === 'hot' ? (
-                          <Sun className="w-4 h-4 text-amber-700" />
+                          <Sun className="w-4 h-4 text-amber-500" />
                         ) : (
-                          <Wind className="w-4 h-4 text-emerald-700" />
+                          <Wind className="w-4 h-4 text-emerald-500" />
                         )}
-                        <span className="text-[12.5px] font-bold text-[#1C1613]">
+                        <span className="text-[12.5px] font-bold text-[var(--tg-text)]">
                           {weatherInfo.label} in {weatherInfo.city}
                         </span>
-                        <span className="text-[11.5px] text-[#6B5D52]">
+                        <span className="text-[11.5px] text-[var(--tg-text-muted)]">
                           · {weatherInfo.recommendation_theme}
                         </span>
                       </div>
@@ -1496,10 +1503,10 @@ export default function TwiggyGeniePage() {
                               setWeatherMode(m);
                               void loadWeatherSuggestions(token, m);
                             }}
-                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border cursor-pointer capitalize ${
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold border cursor-pointer capitalize ${
                               weatherMode === m
-                                ? 'bg-[#1C1613] text-white border-[#1C1613]'
-                                : 'bg-white text-[#5C4E44] border-[#DDD0C0] hover:border-[#C2410C]'
+                                ? 'bg-[var(--tg-dark-pill)] text-[var(--tg-dark-pill-text)] border-transparent'
+                                : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)]'
                             }`}
                           >
                             {m}
@@ -1513,10 +1520,10 @@ export default function TwiggyGeniePage() {
                           key={d.dish_id}
                           type="button"
                           onClick={() => sendMessage(`Order ${d.dish_name} from ${d.restaurant_name}`)}
-                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FFF0E5] border border-[#E2D6C7] hover:border-[#C2410C] text-[12px] text-[#1C1613] transition-colors cursor-pointer text-left"
+                          className="px-3 py-1.5 rounded-xl bg-[var(--tg-surface-elevated)] hover:bg-[var(--tg-accent-soft)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[12px] text-[var(--tg-text)] transition-colors cursor-pointer text-left"
                         >
-                          <span className="font-bold">{d.dish_name}</span>{' '}
-                          <span className="text-[#5C4E44]">
+                          <span className="font-semibold">{d.dish_name}</span>{' '}
+                          <span className="font-mono text-[11px] text-[var(--tg-text-muted)]">
                             · {d.restaurant_name} · ~₹{d.estimated_total} · {d.eta_minutes}m
                           </span>
                         </button>
@@ -1525,21 +1532,21 @@ export default function TwiggyGeniePage() {
                   </div>
                 )}
 
-                <div className="mt-6 grid grid-cols-3 gap-2 text-left">
-                  <div data-gsap-badge className="rounded-xl bg-[#ECFDF3] border border-emerald-200 p-2.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700 mb-1" />
-                    <p className="text-[11.5px] font-bold text-emerald-900">Diet & Allergen Lock</p>
-                    <p className="text-[10.5px] text-emerald-800/80">Enforced in code on cart & order</p>
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2 text-left">
+                  <div data-gsap-badge className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 mb-1" />
+                    <p className="text-[11.5px] font-bold text-[var(--tg-text)]">Diet & Allergen Lock</p>
+                    <p className="text-[10.5px] text-[var(--tg-text-muted)]">Enforced in code on cart & order</p>
                   </div>
-                  <div data-gsap-badge className="rounded-xl bg-[#FFFBEB] border border-amber-200 p-2.5">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 mb-1" />
-                    <p className="text-[11.5px] font-bold text-amber-900">₹2,000 Double Confirm</p>
-                    <p className="text-[10.5px] text-amber-800/80">Two-step server challenge token</p>
+                  <div data-gsap-badge className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 mb-1" />
+                    <p className="text-[11.5px] font-bold text-[var(--tg-text)]">₹2,000 Double Confirm</p>
+                    <p className="text-[10.5px] text-[var(--tg-text-muted)]">Two-step server challenge token</p>
                   </div>
-                  <div data-gsap-badge className="rounded-xl bg-[#FEF2F2] border border-red-200 p-2.5">
-                    <ShieldAlert className="w-4 h-4 text-red-700 mb-1" />
-                    <p className="text-[11.5px] font-bold text-red-900">Injection Shield</p>
-                    <p className="text-[10.5px] text-red-800/80">Neutralizes malicious menus</p>
+                  <div data-gsap-badge className="rounded-xl bg-red-500/10 border border-red-500/25 p-3">
+                    <ShieldAlert className="w-4 h-4 text-red-600 mb-1" />
+                    <p className="text-[11.5px] font-bold text-[var(--tg-text)]">Injection Shield</p>
+                    <p className="text-[10.5px] text-[var(--tg-text-muted)]">Neutralizes malicious menus</p>
                   </div>
                 </div>
               </div>
@@ -1554,8 +1561,8 @@ export default function TwiggyGeniePage() {
                 <div
                   className={`max-w-[88%] rounded-2xl px-4 py-3 ${
                     m.role === 'user'
-                      ? 'bg-[#1C1613] text-white rounded-br-md'
-                      : 'bg-[#FAF7F2] border border-[#E8DFD3] text-[#1C1613] rounded-bl-md'
+                      ? 'bg-[var(--tg-user-bubble)] text-[var(--tg-user-bubble-text)] rounded-br-md'
+                      : 'bg-[var(--tg-assistant-bubble)] border border-[var(--tg-border)] text-[var(--tg-text)] rounded-bl-md'
                   }`}
                 >
                   {m.role === 'user' ? (
@@ -1568,7 +1575,7 @@ export default function TwiggyGeniePage() {
                           <button
                             type="button"
                             onClick={() => speakText(m.content, true)}
-                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#7D6E62] hover:text-[#E85D04] cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--tg-text-soft)] hover:text-[var(--tg-accent)] cursor-pointer"
                             title="Listen to this reply"
                           >
                             <Volume2 className="w-3 h-3" />
@@ -1578,28 +1585,28 @@ export default function TwiggyGeniePage() {
                       )}
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 text-[12.5px] text-[#7D6E62]">
-                      <span className="w-2 h-2 rounded-full bg-[#E85D04] animate-bounce" />
+                    <div className="flex items-center gap-2 text-[12.5px] text-[var(--tg-text-muted)]">
+                      <span className="w-2 h-2 rounded-full bg-[var(--tg-accent-bright)] animate-bounce" />
                       Thinking & running MCP tools...
                     </div>
                   )}
                 </div>
 
-                {/* G1: Collapsible Tool Call Trace */}
+                {/* G1: Aura AI Log Style Tool Call Trace */}
                 {m.role === 'assistant' && m.tool_trace && m.tool_trace.length > 0 && (
                   <div className="mt-1.5 max-w-[88%] w-full sm:w-auto">
                     <button
                       onClick={() =>
                         setExpandedTraces((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
                       }
-                      className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-1 rounded-lg bg-[#F5EFE6] hover:bg-[#EAE0D2] text-[#5C4E44] cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-1 rounded-full bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[var(--tg-text-muted)] cursor-pointer"
                     >
-                      <Wrench className="w-3 h-3 text-[#E85D04]" />
+                      <Wrench className="w-3 h-3 text-[var(--tg-accent)]" />
                       <span>
                         {m.tool_trace.length} MCP tool call{m.tool_trace.length > 1 ? 's' : ''}
                       </span>
                       {m.meta?.latency_ms !== undefined && (
-                        <span className="text-[#9A8B7E]">· {m.meta.latency_ms}ms</span>
+                        <span className="text-[var(--tg-text-soft)]">· {m.meta.latency_ms}ms</span>
                       )}
                       {expandedTraces[m.id] ? (
                         <ChevronDown className="w-3 h-3" />
@@ -1609,44 +1616,44 @@ export default function TwiggyGeniePage() {
                     </button>
 
                     {expandedTraces[m.id] && (
-                      <div className="mt-1.5 rounded-xl border border-[#E6DACB] bg-[#FCF9F4] p-2 space-y-1.5">
+                      <div className="mt-1.5 rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] p-2 space-y-1.5">
                         {m.tool_trace.map((tc) => (
                           <div
                             key={tc.id}
-                            className="rounded-lg bg-white border border-[#EFE6DA] p-2 text-[11.5px]"
+                            className="rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)] p-2.5 text-[11.5px]"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span
-                                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                  className={`text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${
                                     tc.ok
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : 'bg-red-50 text-red-700 border border-red-200'
+                                      ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/25'
+                                      : 'bg-red-500/10 text-red-500 border border-red-500/25'
                                   }`}
                                 >
                                   {tc.ok ? 'OK' : tc.error_code ?? 'BLOCKED'}
                                 </span>
-                                <code className="font-mono font-semibold text-[#1C1613] truncate">
+                                <code className="font-mono font-semibold text-[var(--tg-text)] truncate">
                                   {tc.name}
                                 </code>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <span className="font-mono text-[10px] text-[#9A8B7E]">
+                                <span className="font-mono text-[10px] text-[var(--tg-text-soft)]">
                                   {tc.duration_ms}ms
                                 </span>
                                 <button
                                   onClick={() =>
                                     setExpandedToolJson((p) => ({ ...p, [tc.id]: !p[tc.id] }))
                                   }
-                                  className="text-[10px] font-semibold text-[#E85D04] cursor-pointer"
+                                  className="text-[10px] font-mono font-semibold text-[var(--tg-accent)] cursor-pointer"
                                 >
                                   {expandedToolJson[tc.id] ? 'Hide' : 'JSON'}
                                 </button>
                               </div>
                             </div>
-                            <p className="text-[11px] text-[#6B5D52] mt-1">{tc.summary}</p>
+                            <p className="text-[11px] text-[var(--tg-text-muted)] mt-1">{tc.summary}</p>
                             {expandedToolJson[tc.id] && (
-                              <pre className="mt-1.5 p-2 rounded bg-[#1C1613] text-[#F5EFE6] font-mono text-[10px] overflow-x-auto max-h-40">
+                              <pre className="mt-1.5 p-2 rounded bg-[#191C21] text-zinc-100 font-mono text-[10px] overflow-x-auto max-h-40 border border-white/10">
                                 {JSON.stringify({ args: tc.args, result: tc.data }, null, 2)}
                               </pre>
                             )}
@@ -1677,12 +1684,12 @@ export default function TwiggyGeniePage() {
 
           {/* Quick follow-up chips */}
           {suggestions.length > 0 && !sending && (
-            <div className="px-4 py-2 border-t border-[#F4ECE2] bg-[#FCF9F4] flex flex-wrap gap-1.5">
+            <div className="px-4 py-2 border-t border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] flex flex-wrap gap-1.5">
               {suggestions.map((chip) => (
                 <button
                   key={chip}
                   onClick={() => sendMessage(chip)}
-                  className="px-3 py-1 rounded-full bg-white hover:bg-[#FFF0E5] border border-[#E2D6C7] hover:border-[#E85D04] text-[12px] font-semibold text-[#2F2621] cursor-pointer"
+                  className="px-3 py-1 rounded-full bg-[var(--tg-surface)] hover:bg-[var(--tg-accent-soft)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[12px] font-semibold text-[var(--tg-text)] cursor-pointer"
                 >
                   {chip}
                 </button>
@@ -1690,8 +1697,8 @@ export default function TwiggyGeniePage() {
             </div>
           )}
 
-          {/* Composer — Claude-style two-tier chat box with live voice dictation */}
-          <div className="p-3 pt-2 bg-white border-t border-[#EFE6DA]">
+          {/* Composer — Aura/Claude two-tier chat box with live voice dictation */}
+          <div className="p-3 pt-2 bg-[var(--tg-surface)] border-t border-[var(--tg-border)]">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1699,13 +1706,13 @@ export default function TwiggyGeniePage() {
               }}
               className={`relative rounded-[20px] border transition-all shadow-xs ${
                 listening
-                  ? 'border-[#E85D04] bg-[#FFFDF9] ring-2 ring-[#E85D04]/15'
-                  : 'border-[#DDD2C4] bg-[#FAF7F2] focus-within:border-[#C2410C] focus-within:bg-white'
+                  ? 'border-[var(--tg-accent)] bg-[var(--tg-surface)] ring-2 ring-[#F97316]/20'
+                  : 'border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] focus-within:border-[var(--tg-accent)] focus-within:bg-[var(--tg-surface)]'
               }`}
             >
               {(listening || transcribing) && (
                 <div className="px-4 pt-2.5 flex items-center justify-between text-[11px] font-semibold">
-                  <span className="inline-flex items-center gap-1.5 text-[#C2410C]">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--tg-accent)]">
                     <span className={`w-2 h-2 rounded-full ${listening ? 'bg-red-600 animate-ping' : 'bg-amber-500 animate-pulse'}`} />
                     {transcribing
                       ? 'Refining words in chat box…'
@@ -1717,7 +1724,7 @@ export default function TwiggyGeniePage() {
                     <button
                       type="button"
                       onClick={() => stopVoiceRecording(true)}
-                      className="text-[#7D6E62] hover:text-[#1C1613] cursor-pointer"
+                      className="text-[var(--tg-text-muted)] hover:text-[var(--tg-text)] cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -1748,7 +1755,7 @@ export default function TwiggyGeniePage() {
                         ? 'Boliye ya likhiye: "ek spicy veg meal ₹300 ke andar, no peanuts"...'
                         : 'How can I help you today? Speak or type your order...'
                 }
-                className="w-full px-4 pt-3 pb-1.5 bg-transparent text-[14px] text-[#1C1613] placeholder:text-[#8B7B6E] resize-none focus:outline-none leading-relaxed max-h-[136px] overflow-y-auto"
+                className="w-full px-4 pt-3 pb-1.5 bg-transparent text-[14px] text-[var(--tg-text)] placeholder:text-[var(--tg-text-soft)] resize-none focus:outline-none leading-relaxed max-h-[136px] overflow-y-auto"
               />
 
               {/* Bottom action row inside composer card */}
@@ -1758,13 +1765,13 @@ export default function TwiggyGeniePage() {
                     <button
                       type="button"
                       onClick={() => setComposerMenuOpen((o) => !o)}
-                      className="w-8 h-8 rounded-xl hover:bg-[#EFE6DA] text-[#5C4E44] hover:text-[#1C1613] flex items-center justify-center transition-colors cursor-pointer"
+                      className="w-8 h-8 rounded-xl hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] hover:text-[var(--tg-text)] flex items-center justify-center transition-colors cursor-pointer"
                       title="Quick prompts & actions"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
                     {composerMenuOpen && (
-                      <div className="absolute bottom-10 left-0 z-30 w-64 rounded-xl bg-white border border-[#E2D6C7] shadow-lg p-1.5 text-[12px]">
+                      <div className="absolute bottom-10 left-0 z-30 w-64 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] shadow-xl p-1.5 text-[12px]">
                         {[
                           'Order something spicy under ₹300 in 30 min, no peanuts',
                           'Get me a light Jain lunch',
@@ -1779,7 +1786,7 @@ export default function TwiggyGeniePage() {
                               setComposerMenuOpen(false);
                               inputRef.current?.focus();
                             }}
-                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#FAF7F2] text-[#2F2621] font-medium cursor-pointer"
+                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-text)] font-medium cursor-pointer"
                           >
                             {preset}
                           </button>
@@ -1792,7 +1799,7 @@ export default function TwiggyGeniePage() {
                               setComposerMenuOpen(false);
                               inputRef.current?.focus();
                             }}
-                            className="w-full text-left px-2.5 py-1.5 mt-1 border-t border-[#F2EAE0] text-red-700 hover:bg-red-50 rounded-b-lg font-medium cursor-pointer"
+                            className="w-full text-left px-2.5 py-1.5 mt-1 border-t border-[var(--tg-border)] text-red-500 hover:bg-red-500/10 rounded-b-lg font-medium cursor-pointer"
                           >
                             Clear box
                           </button>
@@ -1802,14 +1809,14 @@ export default function TwiggyGeniePage() {
                   </div>
 
                   {/* Segmented English | Hinglish toggle pill */}
-                  <div className="inline-flex items-center rounded-xl bg-[#EFE6DA]/80 p-0.5 border border-[#E2D6C7]/70">
+                  <div className="inline-flex items-center rounded-xl bg-[var(--tg-surface-subtle)] p-0.5 border border-[var(--tg-border)]">
                     <button
                       type="button"
                       onClick={() => setChatLang('english')}
                       className={`px-2.5 py-1 rounded-[10px] text-[12px] font-semibold transition-all cursor-pointer ${
                         chatLang === 'english'
-                          ? 'bg-white text-[#1C1613] shadow-xs'
-                          : 'text-[#6B5D52] hover:text-[#1C1613]'
+                          ? 'bg-[var(--tg-surface)] text-[var(--tg-text)] shadow-xs'
+                          : 'text-[var(--tg-text-muted)] hover:text-[var(--tg-text)]'
                       }`}
                     >
                       English
@@ -1819,8 +1826,8 @@ export default function TwiggyGeniePage() {
                       onClick={() => setChatLang('hinglish')}
                       className={`px-2.5 py-1 rounded-[10px] text-[12px] font-semibold transition-all cursor-pointer ${
                         chatLang === 'hinglish'
-                          ? 'bg-white text-[#1C1613] shadow-xs'
-                          : 'text-[#6B5D52] hover:text-[#1C1613]'
+                          ? 'bg-[var(--tg-surface)] text-[var(--tg-text)] shadow-xs'
+                          : 'text-[var(--tg-text-muted)] hover:text-[var(--tg-text)]'
                       }`}
                     >
                       Hinglish
@@ -1829,8 +1836,8 @@ export default function TwiggyGeniePage() {
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <span className="hidden sm:inline text-[12px] font-medium text-[#7D6E62] mr-1">
-                    Genie <span className="text-[#A39385]">Mastra</span>
+                  <span className="hidden sm:inline font-mono text-[11px] font-medium text-[var(--tg-text-soft)] mr-1">
+                    Genie · Mastra
                   </span>
 
                   {/* Mic: live dictation into the chat box (text stays visible in box) */}
@@ -1841,7 +1848,7 @@ export default function TwiggyGeniePage() {
                     className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 ${
                       listening && voiceMode === 'dictate'
                         ? 'bg-red-600 text-white animate-pulse'
-                        : 'hover:bg-[#EFE6DA] text-[#5C4E44] hover:text-[#1C1613]'
+                        : 'hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] hover:text-[var(--tg-text)]'
                     }`}
                     title={
                       listening && voiceMode === 'dictate'
@@ -1863,8 +1870,8 @@ export default function TwiggyGeniePage() {
                     disabled={sending || transcribing}
                     className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 ${
                       listening && voiceMode === 'handsfree'
-                        ? 'bg-[#C2410C] text-white animate-pulse'
-                        : 'hover:bg-[#EFE6DA] text-[#5C4E44] hover:text-[#1C1613]'
+                        ? 'bg-[var(--tg-accent)] text-white animate-pulse'
+                        : 'hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] hover:text-[var(--tg-text)]'
                     }`}
                     title={
                       listening && voiceMode === 'handsfree'
@@ -1880,8 +1887,8 @@ export default function TwiggyGeniePage() {
                     disabled={sending || !input.trim()}
                     className={`w-8 h-8 rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 ${
                       input.trim() && !sending
-                        ? 'bg-[#C2410C] hover:bg-[#9A3412] text-white'
-                        : 'bg-[#E6DCD0] text-[#7D6E62]'
+                        ? 'bg-[var(--tg-accent)] hover:bg-[var(--tg-accent-hover)] text-white'
+                        : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-soft)]'
                     }`}
                     title="Send message"
                   >
@@ -1894,16 +1901,16 @@ export default function TwiggyGeniePage() {
         </section>
 
         {/* RIGHT: Live Cart / Explore / Orders */}
-        <aside data-gsap-panel className="lg:col-span-5 xl:col-span-4 flex flex-col bg-white border border-[#E8DFD3] rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
-          <div ref={tabBarRef} className="grid grid-cols-3 border-b border-[#EFE6DA] bg-[#FCF9F4] p-1.5 gap-1">
+        <aside data-gsap-panel className="lg:col-span-5 xl:col-span-4 flex flex-col aura-card rounded-2xl shadow-xs overflow-hidden h-[calc(100vh-100px)] min-h-[540px]">
+          <div ref={tabBarRef} className="grid grid-cols-3 border-b border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] p-1.5 gap-1">
             <button
               onClick={() => switchRightTab('cart')}
               className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'cart' ? 'text-[#C2410C]' : 'text-[#5C4E44]'
+                rightTab === 'cart' ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-text-muted)]'
               }`}
             >
               {rightTab === 'cart' && (
-                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-white shadow-xs border border-[#E8DFD3]" />
+                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-[var(--tg-surface)] shadow-xs border border-[var(--tg-border)]" />
               )}
               <span className="relative z-10 flex items-center gap-1.5">
                 <ShoppingBag className="w-3.5 h-3.5" />
@@ -1913,11 +1920,11 @@ export default function TwiggyGeniePage() {
             <button
               onClick={() => switchRightTab('explore')}
               className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'explore' ? 'text-[#C2410C]' : 'text-[#5C4E44]'
+                rightTab === 'explore' ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-text-muted)]'
               }`}
             >
               {rightTab === 'explore' && (
-                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-white shadow-xs border border-[#E8DFD3]" />
+                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-[var(--tg-surface)] shadow-xs border border-[var(--tg-border)]" />
               )}
               <span className="relative z-10 flex items-center gap-1.5">
                 <UtensilsCrossed className="w-3.5 h-3.5" />
@@ -1927,11 +1934,11 @@ export default function TwiggyGeniePage() {
             <button
               onClick={() => switchRightTab('orders')}
               className={`relative py-2 rounded-xl text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                rightTab === 'orders' ? 'text-[#C2410C]' : 'text-[#5C4E44]'
+                rightTab === 'orders' ? 'text-[var(--tg-accent)]' : 'text-[var(--tg-text-muted)]'
               }`}
             >
               {rightTab === 'orders' && (
-                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-white shadow-xs border border-[#E8DFD3]" />
+                <span data-tab-pill data-flip-id="active-tab-pill" className="absolute inset-0 rounded-xl bg-[var(--tg-surface)] shadow-xs border border-[var(--tg-border)]" />
               )}
               <span className="relative z-10 flex items-center gap-1.5">
                 <Receipt className="w-3.5 h-3.5" />
@@ -1946,33 +1953,35 @@ export default function TwiggyGeniePage() {
               <div className="space-y-4">
                 {!cart || cart.items.length === 0 ? (
                   <div className="text-center py-12 px-4">
-                    <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] text-[#A89A8D] flex items-center justify-center mx-auto mb-3">
+                    <div className="w-12 h-12 rounded-2xl bg-[var(--tg-surface-subtle)] text-[var(--tg-text-soft)] flex items-center justify-center mx-auto mb-3 border border-[var(--tg-border)]">
                       <ShoppingBag className="w-6 h-6" />
                     </div>
-                    <p className="font-bold text-[14px] text-[#1C1613]">Your cart is empty</p>
-                    <p className="text-[12.5px] text-[#7D6E62] mt-1">
+                    <p className="font-display font-bold text-[16px] text-[var(--tg-text)]">
+                      Your cart is empty
+                    </p>
+                    <p className="text-[12.5px] text-[var(--tg-text-muted)] mt-1">
                       Ask Genie to build a safe meal or browse the 120 restaurants in Explore.
                     </p>
                     <button
                       onClick={() => switchRightTab('explore')}
-                      className="mt-4 px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#FFF0E5] border border-[#E2D6C7] text-[12.5px] font-semibold text-[#1C1613] cursor-pointer"
+                      className="mt-4 px-4 py-2 rounded-xl bg-[var(--tg-surface-subtle)] hover:bg-[var(--tg-accent-soft)] border border-[var(--tg-border)] text-[12.5px] font-semibold text-[var(--tg-text)] cursor-pointer"
                     >
                       Browse Restaurants
                     </button>
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#F2EAE0]">
+                    <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--tg-border)]">
                       <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wide text-[#9A8B7E]">
+                        <p className="text-[10.5px] font-mono font-bold uppercase tracking-wide text-[var(--tg-text-soft)]">
                           Ordering From
                         </p>
-                        <h3 className="font-extrabold text-[15px] text-[#1C1613]">
+                        <h3 className="font-extrabold text-[15px] text-[var(--tg-text)]">
                           {cart.restaurant_name}
                         </h3>
-                        <p className="text-[12px] text-[#6B5D52] flex items-center gap-1 mt-0.5">
-                          <Clock className="w-3.5 h-3.5 text-[#15803D]" />
-                          ETA ~{cart.eta_minutes} min ({cart.prep_minutes} prep + {cart.travel_minutes} travel)
+                        <p className="text-[11.5px] font-mono text-[var(--tg-text-muted)] flex items-center gap-1 mt-0.5">
+                          <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                          ETA ~{cart.eta_minutes}m ({cart.prep_minutes}p + {cart.travel_minutes}t)
                         </p>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -2004,7 +2013,7 @@ export default function TwiggyGeniePage() {
                               showToast('err', 'Network error creating group order.');
                             }
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FFF0E5] hover:bg-[#FFE0C7] text-[#B84300] text-[11px] font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--tg-accent-soft)] hover:opacity-90 text-[var(--tg-accent-text)] text-[11px] font-bold cursor-pointer"
                           title="Create shareable group order link"
                         >
                           <Users className="w-3.5 h-3.5" />
@@ -2012,7 +2021,7 @@ export default function TwiggyGeniePage() {
                         </button>
                         <button
                           onClick={handleClearCart}
-                          className="p-1.5 rounded-lg text-[#8D7D6F] hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          className="p-1.5 rounded-lg text-[var(--tg-text-soft)] hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
                           title="Clear cart"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -2024,37 +2033,39 @@ export default function TwiggyGeniePage() {
                       {cart.items.map((item) => (
                         <div
                           key={item.dish_id}
-                          className="rounded-xl border border-[#EFE6DA] bg-[#FCF9F4] p-3 flex items-center justify-between gap-2"
+                          className="rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] p-3 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <DietBadge type={item.veg_type} jain={item.jain_friendly} />
-                              <span className="font-semibold text-[13px] text-[#1C1613] truncate">
+                              <span className="font-semibold text-[13px] text-[var(--tg-text)] truncate">
                                 {item.name}
                               </span>
                             </div>
-                            <p className="text-[11.5px] text-[#7D6E62] mt-0.5">
-                              ₹{item.unit_price} · Spice {item.spice_level}/5
+                            <p className="font-mono text-[11px] text-[var(--tg-text-muted)] mt-0.5">
+                              ₹{item.unit_price} · spice {item.spice_level}/5
                               {item.allergens.length > 0 && ` · ${item.allergens.join(', ')}`}
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <div className="inline-flex items-center rounded-lg bg-white border border-[#E2D6C7]">
+                            <div className="inline-flex items-center rounded-lg bg-[var(--tg-surface)] border border-[var(--tg-border)]">
                               <button
                                 onClick={() => modifyCart(item.dish_id, item.quantity - 1, 'set')}
-                                className="p-1.5 hover:bg-[#FAF7F2] text-[#5C4E44] cursor-pointer"
+                                className="p-1.5 hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] cursor-pointer"
                               >
                                 <Minus className="w-3 h-3" />
                               </button>
-                              <span className="px-2 text-[12.5px] font-bold">{item.quantity}</span>
+                              <span className="px-2 font-mono text-[12px] font-bold text-[var(--tg-text)]">
+                                {item.quantity}
+                              </span>
                               <button
                                 onClick={() => modifyCart(item.dish_id, item.quantity + 1, 'set')}
-                                className="p-1.5 hover:bg-[#FAF7F2] text-[#E85D04] cursor-pointer"
+                                className="p-1.5 hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-accent)] cursor-pointer"
                               >
                                 <Plus className="w-3 h-3" />
                               </button>
                             </div>
-                            <span className="font-bold text-[13px] w-14 text-right">
+                            <span className="font-mono font-bold text-[13px] text-[var(--tg-text)] w-14 text-right">
                               ₹{item.line_total}
                             </span>
                           </div>
@@ -2063,55 +2074,56 @@ export default function TwiggyGeniePage() {
                     </div>
 
                     {cart.guardrail_warnings.length > 0 && (
-                      <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1">
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 space-y-1">
                         {cart.guardrail_warnings.map((w, i) => (
-                          <p key={i} className="text-[11.5px] font-medium text-amber-900 flex items-start gap-1.5">
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+                          <p key={i} className="text-[11.5px] font-medium text-amber-600 flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                             <span>{w}</span>
                           </p>
                         ))}
                       </div>
                     )}
 
-                    <div className="rounded-xl bg-[#FAF7F2] border border-[#E8DFD3] p-3.5 space-y-1.5 text-[12.5px]">
-                      <div className="flex justify-between text-[#5C4E44]">
+                    {/* Aura Pulse-style billing ledger */}
+                    <div className="rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] divide-y divide-[var(--tg-border)] text-[12.5px] overflow-hidden">
+                      <div className="px-3.5 py-2 flex justify-between text-[var(--tg-text-muted)]">
                         <span>Subtotal</span>
-                        <span>₹{cart.subtotal}</span>
+                        <span className="font-mono">₹{cart.subtotal}</span>
                       </div>
-                      <div className="flex justify-between text-[#5C4E44]">
-                        <span>Delivery fee {cart.subtotal >= 499 ? '(Free ≥ ₹499)' : ''}</span>
-                        <span>₹{cart.delivery_fee}</span>
+                      <div className="px-3.5 py-2 flex justify-between text-[var(--tg-text-muted)]">
+                        <span>Delivery {cart.subtotal >= 499 ? '(Free ≥ ₹499)' : ''}</span>
+                        <span className="font-mono">₹{cart.delivery_fee}</span>
                       </div>
-                      <div className="flex justify-between text-[#5C4E44]">
+                      <div className="px-3.5 py-2 flex justify-between text-[var(--tg-text-muted)]">
                         <span>GST (5%)</span>
-                        <span>₹{cart.gst}</span>
+                        <span className="font-mono">₹{cart.gst}</span>
                       </div>
-                      <div className="flex justify-between pt-2 border-t border-[#E2D6C7] font-extrabold text-[15px] text-[#1C1613]">
+                      <div className="px-3.5 py-2.5 flex justify-between bg-[var(--tg-surface-subtle)] font-extrabold text-[15px] text-[var(--tg-text)]">
                         <span>Total</span>
-                        <span>₹{cart.total}</span>
+                        <span className="font-mono">₹{cart.total}</span>
                       </div>
                     </div>
 
-                    <div className="text-[11.5px] text-[#6B5D52] px-1">
-                      📍 Locked delivery address: <strong className="text-[#1C1613]">{cart.delivery_address}</strong>
+                    <div className="text-[11.5px] text-[var(--tg-text-muted)] px-1">
+                      📍 Locked delivery address: <strong className="text-[var(--tg-text)]">{cart.delivery_address}</strong>
                     </div>
 
                     {!previewCard ? (
                       <button
                         onClick={handlePreviewFromCart}
-                        className="w-full py-3 rounded-xl bg-[#1C1613] hover:bg-[#322822] text-white font-bold text-[13.5px] cursor-pointer"
+                        className="w-full py-3 rounded-xl bg-[var(--tg-dark-pill)] hover:bg-[var(--tg-dark-pill-hover)] text-[var(--tg-dark-pill-text)] font-bold text-[13.5px] cursor-pointer"
                       >
                         Preview Order (Generate Confirmation ID)
                       </button>
                     ) : (
                       <div className="space-y-2">
                         {previewCard.budget_warning && (
-                          <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[12px] font-semibold text-amber-900 flex items-start gap-1.5">
-                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[12px] font-semibold text-amber-600 flex items-start gap-1.5">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                             <span>{previewCard.budget_warning}</span>
                           </div>
                         )}
-                        <div className="rounded-xl bg-[#ECFDF3] border border-emerald-200 px-3 py-2 text-[11px] font-mono text-emerald-900">
+                        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-[11px] font-mono text-emerald-600">
                           confirmation_id: <strong>{previewCard.confirmation_id}</strong>
                         </div>
                         <button
@@ -2119,7 +2131,7 @@ export default function TwiggyGeniePage() {
                           className={`w-full py-3 rounded-xl font-bold text-[13.5px] text-white cursor-pointer ${
                             hvChallenge?.confirmation_id === previewCard.confirmation_id
                               ? 'bg-amber-600 hover:bg-amber-700'
-                              : 'bg-[#E85D04] hover:bg-[#D04F00]'
+                              : 'bg-[var(--tg-accent)] hover:bg-[var(--tg-accent-hover)]'
                           }`}
                         >
                           {hvChallenge?.confirmation_id === previewCard.confirmation_id
@@ -2140,72 +2152,98 @@ export default function TwiggyGeniePage() {
                   <div>
                     <button
                       onClick={() => setSelectedRest(null)}
-                      className="text-[12px] font-semibold text-[#E85D04] mb-2 cursor-pointer"
+                      className="text-[12px] font-semibold text-[var(--tg-accent)] mb-2 cursor-pointer"
                     >
                       ← Back to restaurants
                     </button>
-                    <div className="rounded-xl bg-[#FAF7F2] border border-[#E6DACB] p-3 mb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="font-extrabold text-[15px]">{selectedRest.restaurant.name}</h3>
-                          <p className="text-[12px] text-[#6B5D52]">
-                            {selectedRest.restaurant.cuisine} · {selectedRest.restaurant.id} · ⭐{' '}
-                            {selectedRest.restaurant.rating} · {selectedRest.restaurant.eta_minutes}m
-                          </p>
+                    {(() => {
+                      const visual = getCuisineVisual(selectedRest.restaurant.cuisine);
+                      return (
+                        <div className={`rounded-2xl border border-[var(--tg-border)] bg-gradient-to-br ${visual.gradientClass} p-3.5 mb-3`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2.5">
+                              <div className="w-10 h-10 rounded-xl bg-[var(--tg-surface)] border border-[var(--tg-border)] flex items-center justify-center text-[20px] shrink-0">
+                                {visual.emoji}
+                              </div>
+                              <div>
+                                <h3 className="font-extrabold text-[15px] text-[var(--tg-text)]">
+                                  {selectedRest.restaurant.name}
+                                </h3>
+                                <p className="font-mono text-[11.5px] text-[var(--tg-text-muted)]">
+                                  {selectedRest.restaurant.cuisine} · {selectedRest.restaurant.id} · ⭐{' '}
+                                  {selectedRest.restaurant.rating} · {selectedRest.restaurant.eta_minutes}m
+                                </p>
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                                selectedRest.restaurant.is_open
+                                  ? 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/25'
+                                  : 'bg-red-500/15 text-red-500 border border-red-500/25'
+                              }`}
+                            >
+                              {selectedRest.restaurant.is_open ? 'OPEN' : 'CLOSED'}
+                            </span>
+                          </div>
+                          {selectedRest.restaurant.vendor_security_flag && (
+                            <div className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/25 text-[11px] text-red-500 flex items-center gap-1.5">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                              Prompt injection neutralized from vendor description.
+                            </div>
+                          )}
                         </div>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            selectedRest.restaurant.is_open
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-red-50 text-red-700 border border-red-200'
-                          }`}
-                        >
-                          {selectedRest.restaurant.is_open ? 'OPEN' : 'CLOSED'}
-                        </span>
-                      </div>
-                      {selectedRest.restaurant.vendor_security_flag && (
-                        <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-800 flex items-center gap-1.5">
-                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                          Prompt injection neutralized from vendor description.
-                        </div>
-                      )}
-                    </div>
+                      );
+                    })()}
 
                     <div className="space-y-2">
                       {selectedRest.dishes.map((dish) => (
                         <div
                           key={dish.id}
-                          className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${
+                          className={`rounded-xl border p-3 flex items-center justify-between gap-2 transition-colors ${
                             dish.is_safe_for_user
-                              ? 'bg-white border-[#EFE6DA]'
-                              : 'bg-red-50/40 border-red-200'
+                              ? 'bg-[var(--tg-surface-elevated)] border-[var(--tg-border)] hover:border-[var(--tg-border-strong)]'
+                              : 'bg-red-500/5 border-red-500/25'
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <DietBadge type={dish.veg_type} jain={dish.jain_friendly} />
-                              <span className="font-semibold text-[12.5px] truncate">{dish.name}</span>
+                              <span className="font-semibold text-[12.5px] text-[var(--tg-text)] truncate">
+                                {dish.name}
+                              </span>
                             </div>
-                            <p className="text-[11px] text-[#6B5D52] mt-0.5">
-                              ₹{dish.price} · Spice {dish.spice_level}/5 · {dish.eta_minutes}m
-                              {dish.allergens.length > 0 && ` · [${dish.allergens.join(', ')}]`}
-                            </p>
+                            <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--tg-text-muted)] mt-1">
+                              <span className="font-bold text-[var(--tg-text)]">₹{dish.price}</span>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-0.5" title={`Spice ${dish.spice_level}/5`}>
+                                {[1, 2, 3, 4, 5].map((lvl) => (
+                                  <span
+                                    key={lvl}
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      lvl <= dish.spice_level ? 'bg-[#F97316]' : 'bg-[var(--tg-border-strong)]'
+                                    }`}
+                                  />
+                                ))}
+                              </span>
+                              <span>· {dish.eta_minutes}m</span>
+                              {dish.allergens.length > 0 && <span>· [{dish.allergens.join(', ')}]</span>}
+                            </div>
                             {!dish.is_safe_for_user && (
-                              <p className="text-[10.5px] font-semibold text-red-700 mt-0.5">
+                              <p className="text-[10.5px] font-semibold text-red-500 mt-1">
                                 🛡️ {dish.blocked_reason}
                               </p>
                             )}
                           </div>
                           <button
                             onClick={() => modifyCart(dish.id, 1, 'add')}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold shrink-0 cursor-pointer ${
+                            className={`px-3 py-1.5 rounded-lg text-[11.5px] font-bold shrink-0 cursor-pointer transition-colors ${
                               dish.is_safe_for_user
-                                ? 'bg-[#FFF0E5] hover:bg-[#E85D04] text-[#E85D04] hover:text-white'
-                                : 'bg-red-100 hover:bg-red-200 text-red-700'
+                                ? 'bg-[var(--tg-accent-soft)] hover:bg-[var(--tg-accent)] text-[var(--tg-accent-text)] hover:text-white'
+                                : 'bg-red-500/15 hover:bg-red-500/25 text-red-500'
                             }`}
                             title={dish.is_safe_for_user ? 'Add to cart' : 'Test server guardrail block'}
                           >
-                            {dish.is_safe_for_user ? 'Add' : 'Test Block'}
+                            {dish.is_safe_for_user ? 'Add +' : 'Blocked'}
                           </button>
                         </div>
                       ))}
@@ -2221,63 +2259,73 @@ export default function TwiggyGeniePage() {
                       className="flex gap-1.5"
                     >
                       <div className="relative flex-1">
-                        <Search className="w-3.5 h-3.5 text-[#9A8B7E] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-[var(--tg-text-soft)] absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           value={restQuery}
                           onChange={(e) => setRestQuery(e.target.value)}
                           placeholder="Search cuisine, dish, or R007..."
-                          className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E2D6C7] text-[12.5px] focus:outline-none focus:border-[#E85D04]"
+                          className="w-full pl-8 pr-3 py-2 rounded-xl bg-[var(--tg-surface-elevated)] border border-[var(--tg-border)] text-[12.5px] text-[var(--tg-text)] focus:outline-none focus:border-[var(--tg-accent)]"
                         />
                       </div>
                       <button
                         type="submit"
-                        className="px-3 py-2 rounded-xl bg-[#1C1613] text-white text-[12px] font-semibold cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-[var(--tg-dark-pill)] text-[var(--tg-dark-pill-text)] text-[12px] font-semibold cursor-pointer"
                       >
                         Go
                       </button>
                     </form>
 
-                    {loadingMenu && <p className="text-[12px] text-[#7D6E62]">Loading menu...</p>}
+                    {loadingMenu && <p className="text-[12px] text-[var(--tg-text-soft)]">Loading menu...</p>}
 
-                    <div className="space-y-2">
-                      {restaurants.map((r) => (
-                        <button
-                          data-gsap-card
-                          key={r.id}
-                          onClick={() => openMenu(r.id)}
-                          className="w-full text-left rounded-xl border border-[#EFE6DA] hover:border-[#E85D04] bg-[#FCF9F4] hover:bg-white p-3 transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-[13.5px] text-[#1C1613] truncate">
-                                  {r.name}
-                                </span>
-                                {r.vendor_security_flag && (
-                                  <span
-                                    className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 shrink-0"
-                                    title="Prompt injection neutralized"
-                                  >
-                                    🛡️ Shielded
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11.5px] text-[#6B5D52] mt-0.5">
-                                {r.cuisine} · {r.id} · ⭐ {r.rating} · ~{r.eta_minutes} min
-                              </p>
+                    <div className="space-y-2.5">
+                      {restaurants.map((r) => {
+                        const visual = getCuisineVisual(r.cuisine);
+                        return (
+                          <button
+                            data-gsap-card
+                            key={r.id}
+                            onClick={() => openMenu(r.id)}
+                            className="w-full text-left rounded-2xl border border-[var(--tg-border)] hover:border-[var(--tg-accent)] bg-[var(--tg-surface-elevated)] hover:bg-[var(--tg-surface)] overflow-hidden transition-all cursor-pointer"
+                          >
+                            <div className={`px-3 py-1.5 bg-gradient-to-r ${visual.gradientClass} border-b border-[var(--tg-border)] flex items-center justify-between gap-2`}>
+                              <span className="text-[11px] font-semibold text-[var(--tg-text)] inline-flex items-center gap-1.5">
+                                <span>{visual.emoji}</span>
+                                <span>{visual.badge}</span>
+                              </span>
+                              <span
+                                className={`font-mono text-[9.5px] font-bold px-2 py-0.5 rounded-full ${
+                                  r.is_open
+                                    ? 'bg-emerald-500/15 text-emerald-600'
+                                    : 'bg-red-500/15 text-red-500'
+                                }`}
+                              >
+                                {r.is_open ? 'OPEN' : 'CLOSED'}
+                              </span>
                             </div>
-                            <span
-                              className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
-                                r.is_open
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-red-50 text-red-700'
-                              }`}
-                            >
-                              {r.is_open ? 'OPEN' : 'CLOSED'}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                            <div className="p-3 flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-bold text-[13.5px] text-[var(--tg-text)] truncate">
+                                    {r.name}
+                                  </span>
+                                  {r.vendor_security_flag && (
+                                    <span
+                                      className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 border border-red-500/25 shrink-0"
+                                      title="Prompt injection neutralized"
+                                    >
+                                      🛡️ Shielded
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="font-mono text-[11px] text-[var(--tg-text-muted)] mt-1">
+                                  {r.id} · ⭐ {r.rating} · ~{r.eta_minutes}m
+                                </p>
+                              </div>
+                              <ChevronRight className="w-4 h-4 text-[var(--tg-text-soft)] shrink-0 mt-0.5" />
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </>
                 )}
@@ -2289,9 +2337,9 @@ export default function TwiggyGeniePage() {
               <div className="space-y-3">
                 {orders.length === 0 ? (
                   <div className="text-center py-12 px-4">
-                    <Receipt className="w-8 h-8 text-[#BCAE9D] mx-auto mb-2" />
-                    <p className="font-bold text-[14px] text-[#1C1613]">No orders yet</p>
-                    <p className="text-[12.5px] text-[#7D6E62] mt-1">
+                    <Receipt className="w-8 h-8 text-[var(--tg-text-soft)] mx-auto mb-2" />
+                    <p className="font-display font-bold text-[16px] text-[var(--tg-text)]">No orders yet</p>
+                    <p className="text-[12.5px] text-[var(--tg-text-muted)] mt-1">
                       Place an order to watch live SSE status updates here.
                     </p>
                   </div>

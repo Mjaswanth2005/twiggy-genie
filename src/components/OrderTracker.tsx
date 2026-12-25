@@ -93,7 +93,6 @@ export function OrderTracker({
             }
           }
         }
-        // Clean EOF (e.g. server 55s timeout) — reconnect if order is still active
         if (!ctrl.signal.aborted && !isTerminal) {
           reconnectTimer = setTimeout(connect, 1500);
         }
@@ -180,32 +179,41 @@ export function OrderTracker({
   );
 
   return (
-    <div ref={trackerRef} className={`rounded-2xl border border-[#E6DACB] bg-white shadow-sm ${compact ? 'p-3.5' : 'p-4'}`}>
+    <div
+      ref={trackerRef}
+      className={`rounded-2xl aura-card shadow-xs ${compact ? 'p-3.5' : 'p-4'}`}
+    >
       <div className="flex items-start justify-between gap-2 mb-3">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[12px] font-semibold text-[#E85D04] bg-[#FFF0E5] px-2 py-0.5 rounded-full">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-mono text-[11.5px] font-semibold text-[var(--tg-accent-text)] bg-[var(--tg-accent-soft)] px-2 py-0.5 rounded-full">
               {order.id}
             </span>
             <span
-              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+              className={`text-[10.5px] font-mono font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
                 isCancelled
-                  ? 'bg-red-50 text-red-700 border border-red-200'
+                  ? 'bg-red-500/10 text-red-500 border border-red-500/25'
                   : order.status === 'DELIVERED'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200 animate-pulse'
+                    ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/25'
+                    : 'bg-amber-500/10 text-amber-600 border border-amber-500/25'
               }`}
             >
+              {!isCancelled && order.status !== 'DELIVERED' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
+              )}
               {order.status.replace(/_/g, ' ')}
             </span>
           </div>
-          <p className="text-[13.5px] font-semibold text-[#1C1613] mt-1">{order.restaurant_name}</p>
-          <p className="text-[12px] text-[#6B5D52]">
-            {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')} • ₹{order.total}
+          <p className="text-[13.5px] font-semibold text-[var(--tg-text)] mt-1.5">
+            {order.restaurant_name}
+          </p>
+          <p className="text-[12px] text-[var(--tg-text-muted)]">
+            {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')} ·{' '}
+            <span className="font-mono font-semibold text-[var(--tg-text)]">₹{order.total}</span>
           </p>
         </div>
         {!isCancelled && order.status !== 'DELIVERED' && (
-          <div className="flex items-center gap-1 text-[12px] font-semibold text-[#15803D] bg-[#ECFDF3] px-2.5 py-1 rounded-full shrink-0">
+          <div className="flex items-center gap-1 text-[11.5px] font-mono font-semibold text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full shrink-0">
             <Clock className="w-3.5 h-3.5" />
             ~{order.eta_remaining_minutes}m
           </div>
@@ -222,12 +230,12 @@ export function OrderTracker({
                 <div
                   data-gsap-stage={done ? 'done' : 'pending'}
                   className={`w-full h-1.5 rounded-full transition-colors duration-300 ${
-                    done ? 'bg-[#E85D04]' : 'bg-[#EFE6DA]'
-                  } ${active ? 'ring-2 ring-[#E85D04]/25' : ''}`}
+                    done ? 'bg-[var(--tg-accent-bright)]' : 'bg-[var(--tg-surface-subtle)]'
+                  } ${active ? 'ring-2 ring-[#F97316]/30' : ''}`}
                 />
                 <span
                   className={`text-[10px] font-medium flex items-center gap-0.5 truncate max-w-full ${
-                    done ? 'text-[#1C1613]' : 'text-[#9A8B7E]'
+                    done ? 'text-[var(--tg-text)]' : 'text-[var(--tg-text-soft)]'
                   }`}
                 >
                   {LABELS[stage].label}
@@ -239,22 +247,24 @@ export function OrderTracker({
       )}
 
       {order.cancel_reason && (
-        <p className="text-[12px] text-red-700 bg-red-50 border border-red-100 rounded-lg px-2.5 py-1.5 mb-2">
+        <p className="text-[12px] text-red-500 bg-red-500/10 border border-red-500/20 rounded-lg px-2.5 py-1.5 mb-2">
           Reason: {order.cancel_reason}
         </p>
       )}
       {error && (
-        <p className="text-[12px] text-red-700 bg-red-50 rounded-lg px-2.5 py-1 mb-2">{error}</p>
+        <p className="text-[12px] text-red-500 bg-red-500/10 rounded-lg px-2.5 py-1 mb-2">{error}</p>
       )}
 
-      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F2EAE0]">
-        <span className="text-[11px] text-[#7D6E62] truncate">📍 {order.delivery_address}</span>
+      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--tg-border)]">
+        <span className="text-[11px] text-[var(--tg-text-soft)] truncate">
+          📍 {order.delivery_address}
+        </span>
         <div className="flex items-center gap-1.5 shrink-0">
           {!isCancelled && order.status !== 'DELIVERED' && (
             <button
               onClick={handleAdvance}
               disabled={busy}
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-[#F5EFE6] hover:bg-[#EAE0D2] text-[#4A3D34] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)] hover:border-[var(--tg-accent)] text-[var(--tg-text)] disabled:opacity-50 cursor-pointer"
               title="Advance simulator stage"
             >
               <FastForward className="w-3 h-3" /> Next
@@ -264,7 +274,7 @@ export function OrderTracker({
             <button
               onClick={handleCancel}
               disabled={busy}
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/25 disabled:opacity-50 cursor-pointer"
             >
               <Ban className="w-3 h-3" /> Cancel
             </button>

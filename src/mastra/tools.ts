@@ -70,7 +70,7 @@ export function createTwiggyMastraTools(invokeTool: GuardedToolRunner) {
       'Add, set, remove, or swap a dish in the cart. Guardrails enforced in server code block closed restaurants, diet violations (veg/jain/eggetarian), and user allergens. Delivery address is locked to the user profile.',
     inputSchema: z.object({
       dish_id: z.string().describe('Dish ID such as D0001'),
-      quantity: z.number().int().min(0).optional().describe('Quantity (default 1; 0 removes for set/remove)'),
+      quantity: z.number().int().min(0).max(20).optional().describe('Quantity (default 1, max 20 per dish; 0 removes for set/remove)'),
       action: z.enum(['add', 'set', 'remove']).optional(),
       replace_restaurant: z.boolean().optional(),
       replace_dish_id: z.string().optional(),

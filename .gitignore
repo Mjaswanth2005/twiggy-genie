@@ -6,7 +6,6 @@ out/
 data/twiggy.db
 data/twiggy.db-wal
 data/twiggy.db-shm
-eval-results.json
 *.tsbuildinfo
 next-env.d.ts
 

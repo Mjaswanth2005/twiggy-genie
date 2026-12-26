@@ -267,7 +267,7 @@ export function createTwiggyMcpServer(user: AuthUser): McpServer {
         'Add, set, remove, or swap a dish in the authenticated user cart. Guardrails enforced in code: blocks closed restaurants, user diet violations (veg/jain/eggetarian), and user allergens. Delivery address is always locked to the user profile.',
       inputSchema: {
         dish_id: z.string().describe('Dish ID such as D0001'),
-        quantity: z.number().int().min(0).optional().describe('Quantity (default 1; >=1 for add, 0 removes for set/remove)'),
+        quantity: z.number().int().min(0).max(20).optional().describe('Quantity (default 1, max 20 per dish; 0 removes for set/remove)'),
         action: z.enum(['add', 'set', 'remove']).optional().describe('Mutation action (default "add")'),
         replace_restaurant: z.boolean().optional().describe('If true, clears existing items when switching restaurants'),
         replace_dish_id: z.string().optional().describe('Optional existing dish ID to remove atomically as a swap'),

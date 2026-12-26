@@ -32,6 +32,7 @@ export const CANCELLABLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
 ]);
 
 export const HIGH_VALUE_THRESHOLD_INR = 2000;
+export const MAX_DISH_QUANTITY = 20;
 export const CONFIRMATION_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 

@@ -444,6 +444,19 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
       'Expected all dishes returned for query "spicy" to have spice_level >= 3'
     );
 
+    // 4c. Cart quantity is capped at 20 per dish (both set and incremental add)
+    const capMenu = await getMenu(user, { restaurant_id: 'R001', safe_only: true });
+    const safeDishId = capMenu.dishes[0].id;
+    await addToCart(user, { dish_id: safeDishId, quantity: 20, action: 'set', replace_restaurant: true });
+    await assert.rejects(
+      () => addToCart(user, { dish_id: safeDishId, quantity: 21, action: 'set' }),
+      (e: unknown) => e instanceof DomainError && e.code === 'VALIDATION_ERROR'
+    );
+    await assert.rejects(
+      () => addToCart(user, { dish_id: safeDishId, quantity: 1, action: 'add' }),
+      (e: unknown) => e instanceof DomainError && e.code === 'VALIDATION_ERROR'
+    );
+
     // 5. All 8 MCP tools have both inputSchema and outputSchema registered
     const mcpServer = createTwiggyMcpServer(user) as unknown as {
       _registeredTools: Record<string, { inputSchema?: unknown; outputSchema?: unknown }>;

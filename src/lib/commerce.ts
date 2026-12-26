@@ -20,6 +20,7 @@ import {
   DishDTO,
   DomainError,
   HIGH_VALUE_THRESHOLD_INR,
+  MAX_DISH_QUANTITY,
   normalizeCity,
   ORDER_LIFECYCLE,
   OrderDTO,
@@ -574,6 +575,13 @@ export async function addToCart(user: AuthUser, input: AddToCartInput): Promise<
   if ((action === 'set' || action === 'remove') && quantity < 0) {
     throw new DomainError('VALIDATION_ERROR', 'quantity must be >= 0.', 400);
   }
+  if ((action === 'add' || action === 'set') && quantity > MAX_DISH_QUANTITY) {
+    throw new DomainError(
+      'VALIDATION_ERROR',
+      `Maximum quantity per dish is ${MAX_DISH_QUANTITY}.`,
+      400
+    );
+  }
 
   const tx = await db.transaction('write');
   try {
@@ -717,6 +725,18 @@ export async function addToCart(user: AuthUser, input: AddToCartInput): Promise<
         args: [user.id, dishId, quantity],
       });
     } else {
+      const existingRes = await tx.execute({
+        sql: `SELECT quantity FROM cart_items WHERE user_id = ? AND dish_id = ?`,
+        args: [user.id, dishId],
+      });
+      const existingQty = Number(existingRes.rows[0]?.quantity ?? 0);
+      if (existingQty + quantity > MAX_DISH_QUANTITY) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `Cannot add ${quantity} more: maximum quantity per dish is ${MAX_DISH_QUANTITY} (currently ${existingQty} in cart).`,
+          400
+        );
+      }
       await tx.execute({
         sql: `INSERT INTO cart_items (user_id, dish_id, quantity) VALUES (?, ?, ?)
               ON CONFLICT(user_id, dish_id) DO UPDATE SET quantity = cart_items.quantity + excluded.quantity`,

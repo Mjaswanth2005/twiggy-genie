@@ -2108,7 +2108,9 @@ export default function TwiggyGeniePage() {
                               </span>
                               <button
                                 onClick={() => modifyCart(item.dish_id, item.quantity + 1, 'set')}
-                                className="p-1.5 hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-accent)] cursor-pointer"
+                                disabled={item.quantity >= 20}
+                                title={item.quantity >= 20 ? 'Maximum 20 per dish' : 'Increase quantity'}
+                                className="p-1.5 hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-accent)] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                               >
                                 <Plus className="w-3 h-3" />
                               </button>

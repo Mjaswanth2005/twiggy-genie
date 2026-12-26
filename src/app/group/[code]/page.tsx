@@ -8,6 +8,7 @@ import {
   Check,
   Copy,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -47,6 +48,9 @@ export default function GroupOrderPage() {
   const [checkingOut, setCheckingOut] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [liveSync, setLiveSync] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const pageRef = useRef<HTMLDivElement>(null);
 
@@ -55,28 +59,52 @@ export default function GroupOrderPage() {
     setTimeout(() => setToast(null), 3800);
   }, []);
 
-  const loadGroup = useCallback(async () => {
+  const loadGroup = useCallback(async (silent = false) => {
     if (!code) return;
+    if (silent) setRefreshing(true);
     try {
       const res = await fetch(`/api/group/${code}`, { cache: 'no-store' });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error ?? `Group order ${code} not found.`);
+        if (!silent) setError(json.error ?? `Group order ${code} not found.`);
         return;
       }
       setGroup(json.group);
       setMenu(json.menu ?? []);
       setError(null);
+      setLastSyncedAt(
+        new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
     } catch {
-      setError('Could not load group order. Please retry.');
+      if (!silent) setError('Could not load group order. Please retry.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [code]);
 
   useEffect(() => {
-    loadGroup();
+    loadGroup(false);
   }, [loadGroup]);
+
+  // Live 4s auto-sync while group order is OPEN (pauses when tab is hidden)
+  useEffect(() => {
+    if (!code || !liveSync || group?.status !== 'OPEN') return;
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadGroup(true);
+    }, 4000);
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        void loadGroup(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [code, liveSync, group?.status, loadGroup]);
 
   useGSAP(
     () => {
@@ -227,6 +255,25 @@ export default function GroupOrderPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {group?.status === 'OPEN' && (
+              <button
+                type="button"
+                onClick={() => setLiveSync((v) => !v)}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono font-semibold cursor-pointer ${
+                  liveSync
+                    ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/25'
+                    : 'bg-[var(--tg-surface)] text-[var(--tg-text-muted)] border-[var(--tg-border)]'
+                }`}
+                title="Toggle 4-second live group basket sync"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    liveSync ? 'bg-emerald-500 animate-ping' : 'bg-zinc-400'
+                  }`}
+                />
+                {liveSync ? 'Live 4s' : 'Paused'}
+              </button>
+            )}
             <ThemeToggle />
             <button
               onClick={copyShareLink}
@@ -396,13 +443,29 @@ export default function GroupOrderPage() {
                 data-gsap-group-card
                 className="rounded-2xl aura-card p-5 sticky top-20 space-y-4"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="font-display font-bold text-[18px] text-[var(--tg-text)]">
                     Shared Basket
                   </h3>
-                  <span className="font-mono text-[11.5px] text-[var(--tg-text-muted)]">
-                    {group.items.length} items
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {lastSyncedAt && (
+                      <span className="font-mono text-[10.5px] text-[var(--tg-text-soft)]">
+                        {lastSyncedAt}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => loadGroup(true)}
+                      disabled={refreshing}
+                      className="p-1 rounded-lg hover:bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] cursor-pointer disabled:opacity-40"
+                      title="Refresh group basket now"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                    </button>
+                    <span className="font-mono text-[11.5px] text-[var(--tg-text-muted)]">
+                      {group.items.length} items
+                    </span>
+                  </div>
                 </div>
 
                 {group.items.length === 0 ? (

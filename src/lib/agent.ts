@@ -4,6 +4,7 @@ import {
   cancelOrder,
   getMenu,
   getUserUsualOrders,
+  getValidPendingPreview,
   placeOrder,
   previewOrder,
   searchRestaurants,
@@ -541,6 +542,22 @@ export async function runGenieTurn(
           break;
         }
         case 'preview_order': {
+          // Reuse unchanged prior-turn confirmation on an explicit confirm turn so re-previewing does not block place_order
+          const reusedPreview =
+            isExplicitConfirm(userText) && session.pending_confirmation_id
+              ? await getValidPendingPreview(user, session.pending_confirmation_id)
+              : null;
+          if (reusedPreview) {
+            latestPreview = reusedPreview;
+            emit({ type: 'cart', payload: { cart: reusedPreview.cart } });
+            data = {
+              ...(reusedPreview as unknown as Record<string, unknown>),
+              reused_existing_confirmation: true,
+              note: `Cart is unchanged since your prior-turn preview. Call place_order directly with confirmation_id "${reusedPreview.confirmation_id}".`,
+            };
+            break;
+          }
+
           const preview = await previewOrder(user);
           previewCalledThisTurn = true;
           showedPreview = true;
@@ -653,14 +670,20 @@ export async function runGenieTurn(
     }
   }
 
-  const [history, usuals, weatherInfo] = await Promise.all([
+  const [history, usuals, weatherInfo, validExistingPreview] = await Promise.all([
     getChatHistory(user, session.id),
     getUserUsualOrders(user),
     getCityWeather(user.city).catch(() => null),
+    session.pending_confirmation_id && isExplicitConfirm(userText)
+      ? getValidPendingPreview(user, session.pending_confirmation_id)
+      : Promise.resolve(null),
   ]);
 
   const instructions = [
     `You are Twiggy Genie, a helpful Indian food delivery assistant fluent in English and Hinglish.`,
+    validExistingPreview
+      ? `IMMEDIATE ACTION FOR THIS TURN: The user already reviewed the Cart Preview in a previous turn (pending confirmation_id: "${validExistingPreview.confirmation_id}", Total ₹${validExistingPreview.cart.total}${session.high_value_warned_confirmation_id === validExistingPreview.confirmation_id ? ', high-value warning already shown' : ''}) and just confirmed ("${userText}"). DO NOT call preview_order, view_cart, or add_to_cart. Call place_order({ confirmation_id: "${validExistingPreview.confirmation_id}" }) directly and only report an order as confirmed if place_order succeeds with ok: true.`
+      : '',
     `User profile: city=${user.city}, diet=${user.diet}, allergens=[${user.allergens.join(', ')}], budget=₹${user.default_budget}, delivery_address="${user.address_line}".`,
     weatherInfo
       ? `Current weather in ${user.city}: ${weatherInfo.label} — theme: ${weatherInfo.recommendation_theme}. If the user asks for weather-based or mood suggestions (e.g. rainy day / hot day), suggest matching dishes strictly filtered by diet=${user.diet} and blocked allergens.`
@@ -795,6 +818,22 @@ export async function runGenieTurn(
     throw lastErr;
   }
 
+  // Prevent hallucinated order confirmations if place_order did not succeed in this turn
+  if (!placedOrder) {
+    const failedPlaceCall = [...toolTrace].reverse().find((t) => t.name === 'place_order' && !t.ok);
+    const falselyClaimedConfirm =
+      /(?:order\s+(?:is\s+|has\s+been\s+)?(?:confirmed|placed)|✅\s*order\s+confirmed)/i.test(reply);
+    if (failedPlaceCall || falselyClaimedConfirm) {
+      if (highValueReconfirmAsked) {
+        reply = `**High-value check (> ₹${HIGH_VALUE_THRESHOLD_INR}):** Please reply **"yes"** once more to confirm placing your order.`;
+      } else if (session.pending_confirmation_id && !previewCalledThisTurn) {
+        reply = `Your order was **not placed yet** (${failedPlaceCall?.summary ?? 'awaiting confirmation'}). Please reply **"yes"** again or click **Place Order** in the Cart panel to complete it.`;
+      } else {
+        reply = `Your order was **not placed yet** (${failedPlaceCall?.summary ?? 'confirmation step incomplete'}). Review the preview and reply **"yes"** to place it.`;
+      }
+    }
+  }
+
   if (reply.includes('?') && (toolTrace.length === 0 || !showedPreview)) {
     askedClarifying = true;
   }
@@ -833,6 +872,6 @@ export async function runGenieTurn(
     security_flags_seen: securityFlagsSeen,
     confirmation_id: session.pending_confirmation_id,
   };
-  emit({ type: 'done', payload: { meta } });
+  emit({ type: 'done', payload: { meta, final_reply: reply } });
   return { reply, tool_trace: toolTrace, meta };
 }

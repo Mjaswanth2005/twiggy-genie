@@ -1152,13 +1152,16 @@ export default function TwiggyGeniePage() {
           } else if (evType === 'suggestions' && Array.isArray(data.chips)) {
             setSuggestions(data.chips);
           } else if (evType === 'done' && data.meta) {
+            if (typeof data.final_reply === 'string' && data.final_reply.trim()) {
+              accumulatedText = data.final_reply;
+            }
             if (data.meta.session_id) {
               setSessionId(data.meta.session_id);
               localStorage.setItem(SESSION_KEY, data.meta.session_id);
             }
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId ? { ...m, streaming: false, meta: data.meta } : m
+                m.id === assistantId ? { ...m, content: accumulatedText, streaming: false, meta: data.meta } : m
               )
             );
             speakText(accumulatedText);

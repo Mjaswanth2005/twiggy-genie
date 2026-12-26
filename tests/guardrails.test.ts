@@ -16,6 +16,7 @@ import {
   addToCart,
   cancelOrder,
   getMenu,
+  getValidPendingPreview,
   placeOrder,
   previewOrder,
   searchRestaurants,
@@ -456,6 +457,15 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
       () => addToCart(user, { dish_id: safeDishId, quantity: 1, action: 'add' }),
       (e: unknown) => e instanceof DomainError && e.code === 'VALIDATION_ERROR'
     );
+
+    // 4d. getValidPendingPreview preserves prior confirmation_id only while cart is unchanged
+    await addToCart(user, { dish_id: safeDishId, quantity: 1, action: 'set', replace_restaurant: true });
+    const pStable = await previewOrder(user);
+    const reused = await getValidPendingPreview(user, pStable.confirmation_id);
+    assert.equal(reused?.confirmation_id, pStable.confirmation_id);
+    await addToCart(user, { dish_id: safeDishId, quantity: 2, action: 'set' });
+    const invalidated = await getValidPendingPreview(user, pStable.confirmation_id);
+    assert.equal(invalidated, null);
 
     // 5. All 8 MCP tools have both inputSchema and outputSchema registered
     const mcpServer = createTwiggyMcpServer(user) as unknown as {

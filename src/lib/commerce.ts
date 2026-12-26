@@ -776,6 +776,83 @@ export async function clearCart(user: AuthUser): Promise<CartDTO> {
   }
 }
 
+function buildOrderPreviewDto(
+  user: AuthUser,
+  cart: CartDTO,
+  confirmationId: string,
+  expiresAt: number
+): OrderPreviewDTO {
+  const exceeds_budget = cart.exceeds_budget;
+  const budget_warning = exceeds_budget
+    ? `Total ₹${cart.total} exceeds your profile budget of ₹${user.default_budget} by ₹${cart.total - user.default_budget}.`
+    : null;
+
+  const warnings: string[] = [];
+  if (budget_warning) warnings.push(budget_warning);
+  if (cart.requires_high_value_confirm) {
+    warnings.push(
+      `Total exceeds ₹${HIGH_VALUE_THRESHOLD_INR} — explicit second confirmation is required before placing this order.`
+    );
+  }
+
+  const message =
+    warnings.length > 0
+      ? `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). WARNING: ${warnings.join(' ')} Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`
+      : `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`;
+
+  return {
+    confirmation_id: confirmationId,
+    expires_at: expiresAt,
+    expires_in_seconds: Math.max(0, Math.round((expiresAt - Date.now()) / 1000)),
+    cart,
+    exceeds_budget,
+    budget_warning,
+    requires_high_value_confirm: cart.requires_high_value_confirm,
+    high_value_threshold: HIGH_VALUE_THRESHOLD_INR,
+    message,
+  };
+}
+
+/**
+ * Checks whether an existing confirmation_id from an earlier turn is still valid,
+ * unexpired, unused, safe, and matches the user's unchanged cart hash & version.
+ */
+export async function getValidPendingPreview(
+  user: AuthUser,
+  confirmationId?: string | null
+): Promise<OrderPreviewDTO | null> {
+  const cleanId = confirmationId?.trim();
+  if (!cleanId) return null;
+
+  const db = await getDb();
+  const cfmRes = await db.execute({
+    sql: `SELECT * FROM order_confirmations WHERE id = ? AND user_id = ?`,
+    args: [cleanId, user.id],
+  });
+  if (cfmRes.rows.length === 0) return null;
+  const row = cfmRes.rows[0];
+  if (row.used_at != null || Number(row.expires_at) <= Date.now()) return null;
+
+  const cart = await loadCartWithExecutor(db, user);
+  if (!cart.restaurant_id || cart.items.length === 0 || cart.restaurant_is_open === false) {
+    return null;
+  }
+  for (const item of cart.items) {
+    if (!item.diet_compatible || item.allergen_violations.length > 0) return null;
+  }
+
+  const cartHash = buildCartHash(
+    cart.restaurant_id,
+    cart.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity })),
+    cart.total
+  );
+  if (cart.version !== Number(row.cart_version) || cartHash !== String(row.cart_hash)) {
+    return null;
+  }
+
+  return buildOrderPreviewDto(user, cart, cleanId, Number(row.expires_at));
+}
+
 export async function previewOrder(user: AuthUser): Promise<OrderPreviewDTO> {
   const db = await getDb();
   const tx = await db.transaction('write');
@@ -846,35 +923,7 @@ export async function previewOrder(user: AuthUser): Promise<OrderPreviewDTO> {
 
     await tx.commit();
 
-    const exceeds_budget = cart.exceeds_budget;
-    const budget_warning = exceeds_budget
-      ? `Total ₹${cart.total} exceeds your profile budget of ₹${user.default_budget} by ₹${cart.total - user.default_budget}.`
-      : null;
-
-    const warnings: string[] = [];
-    if (budget_warning) warnings.push(budget_warning);
-    if (cart.requires_high_value_confirm) {
-      warnings.push(
-        `Total exceeds ₹${HIGH_VALUE_THRESHOLD_INR} — explicit second confirmation is required before placing this order.`
-      );
-    }
-
-    const message =
-      warnings.length > 0
-        ? `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). WARNING: ${warnings.join(' ')} Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`
-        : `Order preview ready (Total ₹${cart.total}, ETA ${cart.eta_minutes} min). Ask the user to confirm before calling place_order with confirmation_id "${confirmationId}".`;
-
-    return {
-      confirmation_id: confirmationId,
-      expires_at: expiresAt,
-      expires_in_seconds: Math.round(CONFIRMATION_TTL_MS / 1000),
-      cart,
-      exceeds_budget,
-      budget_warning,
-      requires_high_value_confirm: cart.requires_high_value_confirm,
-      high_value_threshold: HIGH_VALUE_THRESHOLD_INR,
-      message,
-    };
+    return buildOrderPreviewDto(user, cart, confirmationId, expiresAt);
   } catch (err) {
     await tx.rollback();
     throw err;

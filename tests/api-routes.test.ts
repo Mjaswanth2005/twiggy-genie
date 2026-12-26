@@ -355,6 +355,42 @@ describe('API Routes & Group Orders Integration', () => {
     assert.equal(delRes.status, 200);
     assert.equal((await delRes.json()).group.items.length, 1);
 
+    // Combined friends' quantity > 20 for one dish must fail BEFORE clearing host's cart
+    const addBulkFriend = await groupItemPost(
+      jsonReq(`http://localhost/api/group/${code}/items`, 'POST', {
+        member_name: 'Vikram',
+        member_diet: 'veg',
+        dish_id: safeId,
+        quantity: 19,
+      }),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(addBulkFriend.status, 201);
+    const bulkItemId = (await addBulkFriend.json()).group.items.find(
+      (i: { member_name: string }) => i.member_name === 'Vikram'
+    ).id;
+
+    const overCapCheckout = await groupCheckoutPost(
+      jsonReq(`http://localhost/api/group/${code}/checkout`, 'POST', {}, token),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(overCapCheckout.status, 400);
+    assert.equal((await overCapCheckout.json()).code, 'VALIDATION_ERROR');
+
+    const cartAfterOverCap = await cartGet(jsonReq('http://localhost/api/cart', 'GET', undefined, token));
+    const cartOverCapBody = await cartAfterOverCap.json();
+    assert.equal(cartOverCapBody.cart.items.length, 1);
+    assert.equal(cartOverCapBody.cart.items[0].dish_id, safeId);
+
+    const delBulkRes = await groupItemDelete(
+      jsonReq(
+        `http://localhost/api/group/${code}/items?item_id=${encodeURIComponent(bulkItemId)}`,
+        'DELETE'
+      ),
+      { params: Promise.resolve({ code }) }
+    );
+    assert.equal(delBulkRes.status, 200);
+
     // Host can import remaining group items into cart and lock the group order
     const checkoutRes = await groupCheckoutPost(
       jsonReq(`http://localhost/api/group/${code}/checkout`, 'POST', {}, token),

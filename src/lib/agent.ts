@@ -823,7 +823,7 @@ export async function runGenieTurn(
     const failedPlaceCall = [...toolTrace].reverse().find((t) => t.name === 'place_order' && !t.ok);
     const falselyClaimedConfirm =
       /(?:order\s+(?:is\s+|has\s+been\s+)?(?:confirmed|placed)|✅\s*order\s+confirmed)/i.test(reply);
-    if (failedPlaceCall || falselyClaimedConfirm) {
+    if (failedPlaceCall || (falselyClaimedConfirm && isExplicitConfirm(userText))) {
       if (highValueReconfirmAsked) {
         reply = `**High-value check (> ₹${HIGH_VALUE_THRESHOLD_INR}):** Please reply **"yes"** once more to confirm placing your order.`;
       } else if (session.pending_confirmation_id && !previewCalledThisTurn) {

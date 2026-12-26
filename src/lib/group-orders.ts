@@ -3,7 +3,7 @@ import { addToCart, clearCart } from './commerce';
 import { getDb } from './db';
 import { canonicalizeAllergens, canonicalizeAllergensStrict, evaluateDishSafety, normalizeDiet } from './guardrails';
 import { sanitizeVendorShort } from './sanitize';
-import { AllergenSlug, AuthUser, CartDTO, Diet, DomainError, VegType } from './types';
+import { AllergenSlug, AuthUser, CartDTO, Diet, DomainError, MAX_DISH_QUANTITY, VegType } from './types';
 
 const GROUP_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
@@ -321,6 +321,16 @@ export async function checkoutGroupOrderToHostCart(
         `Cannot import ${dishName} to host cart: ${safety.blocked_reason}`,
         422,
         { dish_id: dishId, blocked_allergens: safety.allergen_violations }
+      );
+    }
+  }
+
+  for (const [dishId, qty] of qtyByDish) {
+    if (qty > MAX_DISH_QUANTITY) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        `Group total for dish ${dishId} is ${qty}. Maximum per dish is ${MAX_DISH_QUANTITY}.`,
+        400
       );
     }
   }

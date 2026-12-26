@@ -7,9 +7,9 @@
 
 Single deployable **Next.js 15 (App Router) + TypeScript** application serving all three required components on one origin:
 
-1. **Twiggy Commerce API**: `/api/auth/*`, `/api/profile`, `/api/eval/token`, `/api/restaurants`, `/api/restaurants/[id]/menu`, `/api/cart`, `/api/orders`, `/api/orders/[id]`, `/api/orders/[id]/cancel`, `/api/orders/[id]/stream`, `/api/orders/[id]/advance`, `/api/health`
+1. **Twiggy Commerce API**: `/api/auth/*`, `/api/profile`, `/api/eval/token`, `/api/restaurants`, `/api/restaurants/[id]/menu`, `/api/cart`, `/api/orders`, `/api/orders/[id]`, `/api/orders/[id]/cancel`, `/api/orders/[id]/stream`, `/api/orders/[id]/advance`, `/api/suggestions/weather`, `/api/voice/transcribe`, `/api/group`, `/api/group/[code]`, `/api/group/[code]/items`, `/api/group/[code]/checkout`, `/api/health`
 2. **Twiggy Remote MCP Server**: `/mcp` — stateless Streamable HTTP (`WebStandardStreamableHTTPServerTransport`, `sessionIdGenerator: undefined`, `enableJsonResponse: true`), bearer-authenticated per user, exposing the 8 required typed tools
-3. **Genie Web App**: `/` — streaming chat over SSE, collapsible tool-call trace, live cart panel, live order tracker stepper, auth/profile drawer, "Your Usual" preference memory, Hinglish support, time-of-day starter chips, Web Speech voice input/output
+3. **Genie Web App**: `/` & `/group/[code]` — Aura Light Editorial & Dark Glass UI with streaming SSE chat powered by **Mastra (`@mastra/core@1.91.0`)**, collapsible tool-call trace, live cart panel & Explore quick filters, live SSE order tracker stepper, auth/profile onboarding, "Your Usual" preference memory, Hinglish support, live Whisper voice dictation in the chat box, weather-based dish suggestions, and real-time Group Orders (`/group/[code]`)
 
 ```mermaid
 flowchart LR
@@ -34,8 +34,8 @@ flowchart LR
 
 ## 2. Database Schema (UTC Epoch Ms Timestamps)
 
-Engine: **`@libsql/client`** (`file:./data/twiggy.db` locally; `LIBSQL_URL` + `LIBSQL_AUTH_TOKEN` for cloud/Turso).
-On local connection init: `PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`.
+Primary cloud engine: **Supabase Postgres** via `pg` `Pool` (`SUPABASE_DB_URL`), automatically upgrading `pooler.supabase.com:5432` URLs to Supabase's **Transaction Pooler (`:6543`)**, capping serverless lambdas to `max: 2` connections with `allowExitOnIdle: true` and automatic transient retry backoff (`withPgRetry`) on `EMAXCONNSESSION` / pool contention.
+Offline/test fallback: **`@libsql/client`** (`LIBSQL_URL`, local `file:./data/twiggy.db`, or `os.tmpdir()` when running serverless without Postgres). On SQLite init: `PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`.
 Seeding is gated by a transactional `seed_meta` version row so concurrent cold starts never race.
 
 All timestamps are **`INTEGER` UTC epoch milliseconds**.
@@ -118,19 +118,19 @@ Fresh `McpServer` + `WebStandardStreamableHTTPServerTransport({ sessionIdGenerat
 
 ## 7. Genie Agent (`/api/chat` SSE)
 
-Server-persisted `chat_sessions` + `chat_messages` drive **both** modes (never trusts client-supplied assistant/tool history for safety state):
-- **Live LLM mode**: Single OpenAI-compatible `fetch` tool-calling adapter supporting **Gemini**, **Groq**, **OpenRouter**, and **OpenAI** via env vars (`LLM_API_KEY` or provider-specific keys). Max 6 tool iterations, server-enforced turn guards on `place_order`, `confirm_high_value`, and `cancel_order`.
-- **Deterministic planner mode**: Minimal safe state-machine fallback when no API key is configured (`GENIE_MODE=deterministic`), supporting English + Hinglish slot extraction, multi-turn cart edits (`make it two`, `swap ...`, `remove ...`), clarifying questions, allergen/diet refusals + alternatives, confirmation waiting, and ₹2,000 double-confirm flow.
+Server-persisted `chat_sessions` + `chat_messages` drive the **Mastra (`@mastra/core@1.91.0`)** tool-calling agent (never trusting client-supplied assistant/tool history for safety state):
+- **Ordered multi-provider failover**: Tries `groq/qwen/qwen3.8-27b` -> `groq/openai/gpt-oss-20b` -> `groq/openai/gpt-oss-120b` -> `nvidia-nim/nvidia/nemotron-3.5-lightning-30b-a3b` -> `nebius/...` with per-key cooldown tracking and duplicate-add deduplication across retries.
+- **Server-enforced turn guards**: `place_order` cannot run in the same turn as `preview_order`; `confirm_high_value: true` requires a prior persisted warning on that `confirmation_id`; mixed confirmation phrases (`"haan mat karo"`, `"yes and add a coke"`) never trigger ordering.
 
-`scripts/eval.ts` explicitly prints the active mode (`live:<model>` or `deterministic`) so numbers are always honest and reproducible.
+`scripts/eval.ts` runs live Mastra intents (`EVAL_LIMIT=25` or `40`) and prints exact mode (`mastra:<model>`), pass rate, violations, tool calls, latency, and USD cost.
 
 ## 8. Key Architectural Trade-offs
 
 | Decision | Chosen Option | Alternative Rejected | Why / Trade-off |
 | --- | --- | --- | --- |
 | Single origin (Next.js App Router) | API + `/mcp` + UI in one app | Separate Express + Vite services | Zero CORS friction, one deploy target, exact shared TypeScript types & domain layer. Trade-off: requires `sessionIdGenerator: undefined` stateless MCP transport. |
-| Database engine | `@libsql/client` (`file:./data/twiggy.db` locally, Turso-ready via `LIBSQL_URL`) | `better-sqlite3` or local JSON file | Pure prebuilt binary avoids Windows native build failures, supports real SQL FKs/WAL/transactions, and swaps cleanly to remote libSQL in cloud serverless. |
+| Dual Database Layer | Supabase Postgres (`pg` Pool on `:6543` transaction mode, `max: 2` serverless) + `@libsql/client` SQLite fallback | SQLite-only or heavy ORM migration runtime | Gives full multi-instance ACID Postgres persistence on Vercel while keeping `npm test` zero-config and offline via temp SQLite. Trade-off: SQL uses `?` placeholders translated to `$1..$N` in `toPostgresPlaceholders()`. |
 | Order status simulator | Deterministic elapsed-time reconciliation (`now - created_at`) | Background `setInterval` mutating DB | Survives server restarts & serverless cold starts with zero drift or duplicate `order_events`. Trade-off: status only persists on read/cancel/stream poll (imperceptible to callers). |
 | Vendor sanitization | Strip/neutralize control chars, role tags, and override clauses at shared domain layer + untrusted framing | Prompt-only instruction ("ignore bad menus") | Protects not only Genie, but *external* AI assistants (Claude/ChatGPT/eval harness) connecting straight to `/mcp`. Trade-off: conservative regexes may flag borderline marketing phrases containing `"important:"`. |
-| Dual agent mode | One OpenAI-compatible `fetch` LLM loop + minimal deterministic safe state-machine fallback | Hard-requiring an API key on first boot | Works zero-config in incognito demos and gives reproducible `$0` baseline evals while supporting Gemini, Groq, OpenRouter, and OpenAI natively. Trade-off: deterministic evals validate tool/guardrail orchestration, not LLM prompt phrasing — so `eval.ts` always prints mode explicitly. |
+| Mastra Agent + Failover Chain | `@mastra/core` Agent wrapping the exact 8 `/mcp` tool contracts + multi-key provider failover | Unbounded bespoke `fetch` loop or single-key hard fail | Declarative Zod `inputSchema`/`outputSchema` parity across `/mcp` and Genie while surviving free-tier TPM/RPM spikes. Trade-off: relies on a configured LLM API key (`GROQ_API_KEY` or fallback). |
 | Single-restaurant cart | Enforce 1 `restaurant_id` per cart with explicit `replace_restaurant` opt-in | Multi-restaurant cart | Matches real food-delivery ETA/fee semantics cleanly. Trade-off: switching restaurants requires one extra flag or confirmation. |

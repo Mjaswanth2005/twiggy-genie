@@ -198,7 +198,7 @@ export default function TwiggyGeniePage() {
   const [usuals, setUsuals] = useState<UsualOrder[]>([]);
   const [agentInfo, setAgentInfo] = useState<{ mode: string; model: string; db_dialect?: string }>({
     mode: 'mastra-live',
-    model: 'groq/llama-3.3-70b-versatile',
+    model: 'groq/qwen/qwen3.8-27b',
   });
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
@@ -213,6 +213,17 @@ export default function TwiggyGeniePage() {
   const [rightTab, setRightTab] = useState<'cart' | 'explore' | 'orders'>('cart');
   const [restaurants, setRestaurants] = useState<RestaurantDTO[]>([]);
   const [restQuery, setRestQuery] = useState('');
+  const [exploreFilters, setExploreFilters] = useState<{
+    openOnly: boolean;
+    under300: boolean;
+    fast30m: boolean;
+    hideBlocked: boolean;
+  }>({
+    openOnly: false,
+    under300: false,
+    fast30m: false,
+    hideBlocked: false,
+  });
   const [selectedRest, setSelectedRest] = useState<{ restaurant: RestaurantDTO; dishes: DishDTO[] } | null>(null);
   const [loadingMenu, setLoadingMenu] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -465,9 +476,16 @@ export default function TwiggyGeniePage() {
     }
   }
 
-  async function loadRestaurants(activeToken: string | null, q = '') {
+  async function loadRestaurants(
+    activeToken: string | null,
+    q = restQuery,
+    filters = exploreFilters
+  ) {
     const params = new URLSearchParams({ limit: '20' });
     if (q.trim()) params.set('query', q.trim());
+    if (filters.openOnly) params.set('open_only', 'true');
+    if (filters.under300) params.set('max_price', '300');
+    if (filters.fast30m) params.set('max_eta_minutes', '30');
     const res = await apiFetch(`/api/restaurants?${params.toString()}`, {}, activeToken);
     if (res.ok) {
       const json = await res.json();
@@ -2195,8 +2213,29 @@ export default function TwiggyGeniePage() {
                       );
                     })()}
 
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] font-mono text-[var(--tg-text-soft)]">
+                        Menu ({selectedRest.dishes.filter((d) => !exploreFilters.hideBlocked || d.is_safe_for_user).length} shown)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExploreFilters((f) => ({ ...f, hideBlocked: !f.hideBlocked }))
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          exploreFilters.hideBlocked
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)]'
+                        }`}
+                      >
+                        Safe dishes only
+                      </button>
+                    </div>
+
                     <div className="space-y-2">
-                      {selectedRest.dishes.map((dish) => (
+                      {selectedRest.dishes
+                        .filter((dish) => !exploreFilters.hideBlocked || dish.is_safe_for_user)
+                        .map((dish) => (
                         <div
                           key={dish.id}
                           className={`rounded-xl border p-3 flex items-center justify-between gap-2 transition-colors ${
@@ -2274,6 +2313,51 @@ export default function TwiggyGeniePage() {
                         Go
                       </button>
                     </form>
+
+                    {/* Explore Quick Filters (wired straight to /api/restaurants filters) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          ['openOnly', 'Open only'],
+                          ['under300', 'Under ₹300'],
+                          ['fast30m', '≤ 30m ETA'],
+                        ] as const
+                      ).map(([key, label]) => {
+                        const active = exploreFilters[key];
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => {
+                              const next = { ...exploreFilters, [key]: !active };
+                              setExploreFilters(next);
+                              void loadRestaurants(token, restQuery, next);
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[var(--tg-accent)] text-white border-[var(--tg-accent)]'
+                                : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)] hover:text-[var(--tg-text)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                      {(exploreFilters.openOnly || exploreFilters.under300 || exploreFilters.fast30m || restQuery.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const reset = { openOnly: false, under300: false, fast30m: false, hideBlocked: exploreFilters.hideBlocked };
+                            setRestQuery('');
+                            setExploreFilters(reset);
+                            void loadRestaurants(token, '', reset);
+                          }}
+                          className="px-2 py-1 rounded-full text-[11px] font-mono text-[var(--tg-text-soft)] hover:text-[var(--tg-text)] cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
 
                     {loadingMenu && <p className="text-[12px] text-[var(--tg-text-soft)]">Loading menu...</p>}
 

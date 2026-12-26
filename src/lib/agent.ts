@@ -14,11 +14,13 @@ import { getDb } from './db';
 import { getCityWeather } from './weather';
 import {
   createGenieAgent,
+  getActiveCooldownSnapshot,
   getMastraModelId,
   getOrderedLlmTargets,
   isFailoverError,
   isTargetOnCooldown,
   markTargetCooldown,
+  mergeCooldownSnapshot,
   type LlmTarget,
 } from '@/mastra/agent';
 import {
@@ -73,6 +75,38 @@ interface ChatSessionState {
     last_restaurant_id?: string | null;
     last_order_id?: string | null;
   };
+}
+
+async function syncCooldownsFromDb(): Promise<void> {
+  try {
+    const db = await getDb();
+    const res = await db.execute({
+      sql: `SELECT value FROM seed_meta WHERE key = 'llm_key_cooldowns'`,
+      args: [],
+    });
+    if (res.rows.length > 0 && res.rows[0].value) {
+      const parsed = JSON.parse(String(res.rows[0].value)) as Record<string, number>;
+      if (parsed && typeof parsed === 'object') {
+        mergeCooldownSnapshot(parsed);
+      }
+    }
+  } catch {
+    // non-fatal if DB lookup fails
+  }
+}
+
+async function persistCooldownsToDb(): Promise<void> {
+  try {
+    const db = await getDb();
+    const snapshot = getActiveCooldownSnapshot();
+    await db.execute({
+      sql: `INSERT INTO seed_meta (key, value, updated_at) VALUES ('llm_key_cooldowns', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      args: [JSON.stringify(snapshot), Date.now()],
+    });
+  } catch {
+    // non-fatal if DB write fails
+  }
 }
 
 export function resolveLlmConfig(): {
@@ -659,13 +693,16 @@ export async function runGenieTurn(
     messages.push({ role: 'user', content: userText });
   }
 
+  await syncCooldownsFromDb();
+
   const allTargets = getOrderedLlmTargets();
   if (allTargets.length === 0) {
     throw new Error(
       'No LLM API key configured. Set GROQ_API_KEY, NVIDIA_NIM_API_KEY, or NEBIUS_API_KEY in your environment.'
     );
   }
-  const healthyTargets = allTargets.filter((t) => !isTargetOnCooldown(t.cacheKey));
+  const now = Date.now();
+  const healthyTargets = allTargets.filter((t) => !isTargetOnCooldown(t.cacheKey, now, t.apiKeyHash));
   const candidates: LlmTarget[] = healthyTargets.length > 0 ? healthyTargets : allTargets;
 
   let reply = '';
@@ -740,12 +777,15 @@ export async function runGenieTurn(
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Mastra agent failed';
       lastErr = new Error(`Mastra (${target.displayName}) error: ${msg}`);
-      if (isFailoverError(msg) && idx < candidates.length - 1) {
-        markTargetCooldown(target.cacheKey, msg);
-        for (const d of addedDishesThisAttempt) priorAttemptAddedDishes.add(d);
-        addedDishesThisAttempt.clear();
-        console.warn(`[Genie Failover] ${target.displayName} failed (${msg.slice(0, 120)}) -> switching to ${candidates[idx + 1].displayName}`);
-        continue;
+      if (isFailoverError(msg)) {
+        markTargetCooldown(target.cacheKey, msg, Date.now(), target.apiKeyHash);
+        await persistCooldownsToDb();
+        if (idx < candidates.length - 1) {
+          for (const d of addedDishesThisAttempt) priorAttemptAddedDishes.add(d);
+          addedDishesThisAttempt.clear();
+          console.warn(`[Genie Failover] ${target.displayName} failed (${msg.slice(0, 120)}) -> switching to ${candidates[idx + 1].displayName} (6m cooldown on key)`);
+          continue;
+        }
       }
       throw lastErr;
     }

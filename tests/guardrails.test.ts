@@ -26,6 +26,7 @@ import { sanitizeVendorText } from '../src/lib/sanitize';
 import { canonicalizeAllergens, evaluateDishSafety, inferDishAllergensFromName } from '../src/lib/guardrails';
 import { createTwiggyMastraTools } from '../src/mastra/tools';
 import {
+  GROQ_RATE_LIMIT_COOLDOWN_MS,
   getMastraModelId,
   getOrderedLlmTargets,
   isFailoverError,
@@ -474,19 +475,42 @@ describe('Twiggy Genie Core Domain & M5 Guardrails', () => {
       const firstNebiusIdx = targets.findIndex((t) => t.provider === 'nebius');
       assert.ok(firstGroqIdx < firstNimIdx && firstNimIdx < firstNebiusIdx);
 
-      // Cooldown skips exhausted Groq targets and activates NVIDIA NIM cleanly
-      assert.equal(isFailoverError('HTTP 429 rate_limit_exceeded: TPD limit reached'), true);
-      for (const t of targets.filter((x) => x.provider === 'groq')) {
-        markTargetCooldown(t.cacheKey, 'HTTP 429 rate_limit_exceeded');
-        assert.equal(isTargetOnCooldown(t.cacheKey), true);
-      }
-      assert.ok(getMastraModelId().startsWith('nvidia-nim/'));
+      // Cooldown skips exhausted Groq API key for 6 minutes, uses backup key/provider, and resumes after 6m
+      const prevGroqKeys = process.env.GROQ_API_KEYS;
+      try {
+        process.env.GROQ_API_KEYS = 'gsk_test_2';
+        const multiTargets = getOrderedLlmTargets();
+        const t0 = Date.now();
+        const firstGroq = multiTargets.find((x) => x.provider === 'groq')!;
+        const secondGroq = multiTargets.find((x) => x.provider === 'groq' && x.apiKeyHash !== firstGroq.apiKeyHash)!;
+        assert.ok(firstGroq && secondGroq);
 
-      // Cooldown all NVIDIA NIM targets -> falls over cleanly to Nebius
-      for (const t of targets.filter((x) => x.provider === 'nvidia-nim')) {
-        markTargetCooldown(t.cacheKey, 'insufficient_quota');
+        assert.equal(isFailoverError('HTTP 429 rate_limit_exceeded: TPD limit reached'), true);
+        markTargetCooldown(firstGroq.cacheKey, 'HTTP 429 rate_limit_exceeded. Please try again in 1m6s.', t0, firstGroq.apiKeyHash);
+
+        // Before 6 minutes (5m59s): first Groq key stays skipped, second Groq key is active
+        const before6m = t0 + GROQ_RATE_LIMIT_COOLDOWN_MS - 1000;
+        assert.equal(isTargetOnCooldown(firstGroq.cacheKey, before6m, firstGroq.apiKeyHash), true);
+        assert.equal(isTargetOnCooldown(secondGroq.cacheKey, before6m, secondGroq.apiKeyHash), false);
+
+        // Cooldown all Groq keys -> falls over cleanly to NVIDIA NIM
+        markTargetCooldown(secondGroq.cacheKey, 'HTTP 429 rate_limit_exceeded', t0, secondGroq.apiKeyHash);
+        assert.ok(getMastraModelId().startsWith('nvidia-nim/'));
+
+        // Cooldown all NVIDIA NIM targets -> falls over cleanly to Nebius
+        for (const t of multiTargets.filter((x) => x.provider === 'nvidia-nim')) {
+          markTargetCooldown(t.cacheKey, 'insufficient_quota', t0, t.apiKeyHash);
+        }
+        assert.ok(getMastraModelId().startsWith('nebius/'));
+
+        // After 6 minutes: first Groq key automatically exits cooldown and resumes
+        const after6m = t0 + GROQ_RATE_LIMIT_COOLDOWN_MS + 1;
+        assert.equal(isTargetOnCooldown(firstGroq.cacheKey, after6m, firstGroq.apiKeyHash), false);
+        assert.ok(getMastraModelId().startsWith('groq/'));
+      } finally {
+        if (prevGroqKeys === undefined) delete process.env.GROQ_API_KEYS;
+        else process.env.GROQ_API_KEYS = prevGroqKeys;
       }
-      assert.ok(getMastraModelId().startsWith('nebius/'));
     } finally {
       resetLlmCooldownsForTests();
       if (prevGroq === undefined) delete process.env.GROQ_API_KEY;

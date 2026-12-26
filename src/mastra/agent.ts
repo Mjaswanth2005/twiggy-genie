@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Agent } from '@mastra/core/agent';
 import type { OpenAICompatibleConfig } from '@mastra/core/llm';
 import { createTwiggyMastraTools, type GuardedToolRunner } from './tools';
@@ -6,13 +7,21 @@ export type LlmProviderName = 'groq' | 'nvidia-nim' | 'nebius';
 
 export interface LlmTarget {
   cacheKey: string;
+  apiKeyHash: string;
   provider: LlmProviderName;
   modelId: string;
   displayName: string;
   modelConfig: OpenAICompatibleConfig;
 }
 
+export const GROQ_RATE_LIMIT_COOLDOWN_MS = 6 * 60 * 1000;
+
 const KEY_COOLDOWN_UNTIL = new Map<string, number>();
+
+function hashApiKey(provider: LlmProviderName, apiKey: string): string {
+  const digest = crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 16);
+  return `key:${provider}:${digest}`;
+}
 
 function splitApiKeys(...rawValues: Array<string | undefined>): string[] {
   const seen = new Set<string>();
@@ -58,9 +67,11 @@ export function getOrderedLlmTargets(): LlmTarget[] {
     'qwen/qwen3.8-27b',
   ]);
   groqKeys.forEach((apiKey, keyIdx) => {
+    const apiKeyHash = hashApiKey('groq', apiKey);
     for (const modelId of groqModels) {
       targets.push({
         cacheKey: `groq:${keyIdx}:${modelId}`,
+        apiKeyHash,
         provider: 'groq',
         modelId,
         displayName: `groq/${modelId}`,
@@ -86,9 +97,11 @@ export function getOrderedLlmTargets(): LlmTarget[] {
     'qwen/qwen4-35b-a3b',
   ]).filter((m) => !EOL_MODELS.has(m));
   nimKeys.forEach((apiKey, keyIdx) => {
+    const apiKeyHash = hashApiKey('nvidia-nim', apiKey);
     for (const modelId of nimModels) {
       targets.push({
         cacheKey: `nvidia-nim:${keyIdx}:${modelId}`,
+        apiKeyHash,
         provider: 'nvidia-nim',
         modelId,
         displayName: `nvidia-nim/${modelId}`,
@@ -114,9 +127,11 @@ export function getOrderedLlmTargets(): LlmTarget[] {
     'openai/gpt-oss-20b',
   ]);
   nebiusKeys.forEach((apiKey, keyIdx) => {
+    const apiKeyHash = hashApiKey('nebius', apiKey);
     for (const modelId of nebiusModels) {
       targets.push({
         cacheKey: `nebius:${keyIdx}:${modelId}`,
+        apiKeyHash,
         provider: 'nebius',
         modelId,
         displayName: `nebius/${modelId}`,
@@ -133,27 +148,72 @@ export function getOrderedLlmTargets(): LlmTarget[] {
   return targets;
 }
 
-export function isTargetOnCooldown(cacheKey: string, now = Date.now()): boolean {
-  const until = KEY_COOLDOWN_UNTIL.get(cacheKey);
-  if (!until) return false;
-  if (until <= now) {
-    KEY_COOLDOWN_UNTIL.delete(cacheKey);
-    return false;
-  }
-  return true;
+export function isTargetOnCooldown(
+  cacheKey: string,
+  now = Date.now(),
+  apiKeyHash?: string
+): boolean {
+  const checkEntry = (k: string): boolean => {
+    const until = KEY_COOLDOWN_UNTIL.get(k);
+    if (!until) return false;
+    if (until <= now) {
+      KEY_COOLDOWN_UNTIL.delete(k);
+      return false;
+    }
+    return true;
+  };
+  return checkEntry(cacheKey) || Boolean(apiKeyHash && checkEntry(apiKeyHash));
 }
 
-export function markTargetCooldown(cacheKey: string, errorMessage: string, now = Date.now()): void {
+export function markTargetCooldown(
+  cacheKey: string,
+  errorMessage: string,
+  now = Date.now(),
+  apiKeyHash?: string
+): void {
+  const isRateLimit = /rate.?limit|429|TPM|TPD|RPM/i.test(errorMessage);
   const waitMatch = errorMessage.match(/try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
-  let cooldownMs = 5 * 60 * 1000;
-  if (waitMatch) {
+  let cooldownMs = GROQ_RATE_LIMIT_COOLDOWN_MS;
+
+  if (cacheKey.startsWith('groq:') && (isRateLimit || waitMatch)) {
+    // Enforce exact 6-minute cooldown on a rate-limited Groq API key before trying it again
+    cooldownMs = GROQ_RATE_LIMIT_COOLDOWN_MS;
+  } else if (waitMatch) {
     const mins = Number(waitMatch[1] ?? 0);
     const secs = Number(waitMatch[2] ?? 0);
-    cooldownMs = Math.min(30 * 60 * 1000, Math.max(15_000, (mins * 60 + secs) * 1000));
+    cooldownMs = Math.min(30 * 60 * 1000, Math.max(GROQ_RATE_LIMIT_COOLDOWN_MS, (mins * 60 + secs) * 1000));
   } else if (/invalid.?api.?key|unauthorized|401|402|insufficient.?quota|credit|billing/i.test(errorMessage)) {
     cooldownMs = 15 * 60 * 1000;
   }
-  KEY_COOLDOWN_UNTIL.set(cacheKey, now + cooldownMs);
+
+  const until = now + cooldownMs;
+  KEY_COOLDOWN_UNTIL.set(cacheKey, until);
+  if (apiKeyHash) {
+    KEY_COOLDOWN_UNTIL.set(apiKeyHash, until);
+  }
+}
+
+export function getActiveCooldownSnapshot(now = Date.now()): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, until] of KEY_COOLDOWN_UNTIL.entries()) {
+    if (until > now) {
+      out[k] = until;
+    } else {
+      KEY_COOLDOWN_UNTIL.delete(k);
+    }
+  }
+  return out;
+}
+
+export function mergeCooldownSnapshot(snapshot: Record<string, number>, now = Date.now()): void {
+  for (const [k, until] of Object.entries(snapshot)) {
+    if (typeof until === 'number' && until > now) {
+      const prev = KEY_COOLDOWN_UNTIL.get(k) ?? 0;
+      if (until > prev) {
+        KEY_COOLDOWN_UNTIL.set(k, until);
+      }
+    }
+  }
 }
 
 export function resetLlmCooldownsForTests(): void {
@@ -167,8 +227,9 @@ export function isFailoverError(errorMessage: string): boolean {
 }
 
 export function getMastraModelId(): string {
+  const now = Date.now();
   const targets = getOrderedLlmTargets();
-  const active = targets.find((t) => !isTargetOnCooldown(t.cacheKey)) ?? targets[0];
+  const active = targets.find((t) => !isTargetOnCooldown(t.cacheKey, now, t.apiKeyHash)) ?? targets[0];
   if (active) return active.displayName;
   const override = process.env.GROQ_MODEL?.trim() || process.env.LLM_MODEL?.trim();
   if (override) {

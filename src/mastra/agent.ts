@@ -56,8 +56,6 @@ export function getOrderedLlmTargets(): LlmTarget[] {
   const groqModels = uniqueStrings([
     process.env.GROQ_MODEL,
     'qwen/qwen3.8-27b',
-    'openai/gpt-oss-20b',
-    'openai/gpt-oss-120b',
   ]);
   groqKeys.forEach((apiKey, keyIdx) => {
     for (const modelId of groqModels) {
@@ -81,11 +79,12 @@ export function getOrderedLlmTargets(): LlmTarget[] {
   );
   const nimBaseUrl =
     process.env.NVIDIA_NIM_BASE_URL?.trim() || 'https://integrate.api.nvidia.com/v1';
+  const EOL_MODELS = new Set(['meta/llama-3.3-70b-instruct']);
   const nimModels = uniqueStrings([
     process.env.NVIDIA_NIM_MODEL,
     'nvidia/nemotron-3.5-lightning-30b-a3b',
     'qwen/qwen4-35b-a3b',
-  ]);
+  ]).filter((m) => !EOL_MODELS.has(m));
   nimKeys.forEach((apiKey, keyIdx) => {
     for (const modelId of nimModels) {
       targets.push({

@@ -592,8 +592,13 @@ export async function getDb(): Promise<DbAdapter> {
       if (pgUrl) {
         const adapter = createPgAdapter(pgUrl);
         try {
-          await adapter.batch(buildSchemaStatements('postgres'), 'write');
-          await seedIfNeeded(adapter);
+          const metaRes = await adapter
+            .execute({ sql: `SELECT value FROM seed_meta WHERE key = 'dataset_version'`, args: [] })
+            .catch(() => null);
+          if (metaRes?.rows?.[0]?.value !== SEED_VERSION) {
+            await adapter.batch(buildSchemaStatements('postgres'), 'write');
+            await seedIfNeeded(adapter);
+          }
           adapterInstance = adapter;
           return adapter;
         } catch (err) {

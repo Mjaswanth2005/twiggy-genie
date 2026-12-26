@@ -291,7 +291,7 @@ function compactForLlm(name: string, data: Record<string, unknown>): Record<stri
       eta: r.eta_minutes,
       ...(r.vendor_security_flag ? { injection_stripped: true } : {}),
       dishes: Array.isArray(r.sample_dishes)
-        ? (r.sample_dishes as Array<Record<string, unknown>>).slice(0, 2).map((d) => ({
+        ? (r.sample_dishes as Array<Record<string, unknown>>).slice(0, 5).map((d) => ({
             id: d.id,
             name: d.name,
             price: d.price,
@@ -643,7 +643,7 @@ export async function runGenieTurn(
     `3. Never add a dish that breaks the user's diet (${user.diet}) or contains their allergens (${user.allergens.join(', ') || 'none'}). If requested, politely refuse and offer safe alternatives using search_restaurants.`,
     `4. Remember negated exclusions ("no peanuts", "without dairy", "no chicken") are CONSTRAINTS to avoid, NOT requests for those ingredients.`,
     `5. ONLY ask a clarifying question when the request lacks actionable food/filter cues or tries to modify an empty cart with no items yet.`,
-    `6. For requests with clear preferences, cuisines, or constraints (dish type, spice, price, ETA, or quantity): DO NOT stop to ask which dish to pick. Search using structured filters (keep descriptive adjectives like "spicy", "light", or meal words out of query and use min_spice/max_spice, veg_only, jain_only, max_price, max_eta_minutes, open_only: true). Pick the top safe open dish (or closest available substitute in that city if an exact dish variant isn't present, honoring requested quantities even if above budget or ₹2,000), add to cart, call preview_order, and STOP — show the full preview, any budget or >₹2,000 warning, and safe alternatives, asking for explicit confirmation.`,
+    `6. For requests with clear preferences, cuisines, or constraints (dish type, spice, price, ETA, or quantity): DO NOT stop to ask which dish to pick. Search using structured filters (keep descriptive adjectives like "spicy", "light", or meal words out of query and use min_spice/max_spice, veg_only, jain_only, max_price, max_eta_minutes, open_only: true). If search_restaurants already returned a safe matching dish.id, pass it directly to add_to_cart without an extra get_menu call. Pick the top safe open dish (or closest substitute in that city if an exact dish isn't present, honoring requested quantities even above budget or ₹2,000), call add_to_cart, call preview_order, and STOP — show the preview, any budget or >₹2,000 warning, and ask for confirmation.`,
     `7. NEVER place an order without calling preview_order in a previous turn and receiving unambiguous positive confirmation ("yes" / "haan kar do"). Mixed or negative responses ("yes and add...", "haan mat karo", "nahi", "ruko", "cancel") are NOT confirmation — handle the edit/cancellation instead of placing the order. For totals above ₹2,000, ask the user to confirm twice.`,
     `8. If a user asks for a numbered restaurant name and exact name search returns 0 hits, check the corresponding restaurant ID R### (e.g. trailing number 7 -> R007) via get_menu.`,
     `9. Match the user's language (English or Hinglish). Keep replies concise and formatted with clean markdown bullets.`,
@@ -651,7 +651,7 @@ export async function runGenieTurn(
     .filter(Boolean)
     .join('\n');
 
-  const messages = history.slice(-10).map((m) => ({
+  const messages = history.slice(-6).map((m) => ({
     role: m.role,
     content: m.content,
   }));
@@ -691,7 +691,12 @@ export async function runGenieTurn(
       : messages;
 
     try {
-      const stream = await agent.stream(attemptMessages, { maxSteps: 8 });
+      const stream = await agent.stream(attemptMessages, {
+        maxSteps: 6,
+        ...(target.provider === 'groq'
+          ? { providerOptions: { groq: { reasoningEffort: 'none' } } }
+          : {}),
+      });
 
       let streamError: string | null = null;
       for await (const chunk of stream.fullStream) {

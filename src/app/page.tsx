@@ -65,11 +65,35 @@ interface ChatMsg {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  activeTool?: string | null;
   tool_trace?: ToolTraceItem[];
   order?: OrderDTO | null;
   preview?: OrderPreviewDTO | null;
   streaming?: boolean;
   meta?: { mode?: string; model?: string; latency_ms?: number; tool_calls?: number };
+}
+
+function formatToolProgress(toolName?: string | null): string {
+  switch (toolName) {
+    case 'search_restaurants':
+      return 'Searching safe restaurants & dishes...';
+    case 'get_menu':
+      return 'Loading restaurant menu...';
+    case 'add_to_cart':
+      return 'Updating your cart safely...';
+    case 'view_cart':
+      return 'Checking cart totals...';
+    case 'preview_order':
+      return 'Generating order preview & confirmation ID...';
+    case 'place_order':
+      return 'Confirming & placing order...';
+    case 'track_order':
+      return 'Fetching live order status...';
+    case 'cancel_order':
+      return 'Cancelling order...';
+    default:
+      return 'Thinking & running MCP tools...';
+  }
 }
 
 interface UsualOrder {
@@ -1090,18 +1114,24 @@ export default function TwiggyGeniePage() {
             continue;
           }
 
-          if (evType === 'tool_result') {
+          if (evType === 'tool_call') {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, activeTool: String(data?.name ?? '') } : m
+              )
+            );
+          } else if (evType === 'tool_result') {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
-                  ? { ...m, tool_trace: [...(m.tool_trace ?? []), data as ToolTraceItem] }
+                  ? { ...m, activeTool: null, tool_trace: [...(m.tool_trace ?? []), data as ToolTraceItem] }
                   : m
               )
             );
           } else if (evType === 'token') {
             accumulatedText += data.text ?? '';
             setMessages((prev) =>
-              prev.map((m) => (m.id === assistantId ? { ...m, content: accumulatedText } : m))
+              prev.map((m) => (m.id === assistantId ? { ...m, activeTool: null, content: accumulatedText } : m))
             );
           } else if (evType === 'cart' && data.cart) {
             setCart(data.cart);
@@ -1605,7 +1635,7 @@ export default function TwiggyGeniePage() {
                   ) : (
                     <div className="flex items-center gap-2 text-[12.5px] text-[var(--tg-text-muted)]">
                       <span className="w-2 h-2 rounded-full bg-[var(--tg-accent-bright)] animate-bounce" />
-                      Thinking & running MCP tools...
+                      {formatToolProgress(m.activeTool)}
                     </div>
                   )}
                 </div>

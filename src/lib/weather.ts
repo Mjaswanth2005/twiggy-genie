@@ -100,7 +100,7 @@ export async function getCityWeather(
 
   const center = CITY_CENTERS[city];
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2000);
+  const timer = setTimeout(() => controller.abort(), 1100);
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${center.lat}&longitude=${center.lng}&current=temperature_2m,weather_code`;
     const res = await fetch(url, { signal: controller.signal });

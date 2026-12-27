@@ -9,7 +9,7 @@ import {
   evaluateDishSafety,
   haversineKm,
 } from './guardrails';
-import { sanitizeVendorShort, sanitizeVendorText } from './sanitize';
+import { formatRestaurantName, sanitizeVendorShort, sanitizeVendorText } from './sanitize';
 import {
   AllergenSlug,
   AuthUser,
@@ -220,7 +220,7 @@ export async function searchRestaurants(
     const r = rawRow as unknown as Record<string, unknown>;
     const rid = String(r.id);
     const rawName = String(r.name);
-    const sanitizedName = sanitizeVendorShort(rawName, 96);
+    const displayName = formatRestaurantName(rawName, 96);
     const sanitizedCuisine = sanitizeVendorShort(String(r.cuisine), 48);
     const descSan = sanitizeVendorText(String(r.description_raw), 260);
     const lat = Number(r.lat);
@@ -230,12 +230,13 @@ export async function searchRestaurants(
 
     const restMatchesQuery =
       !q ||
-      sanitizedName.toLowerCase().includes(q) ||
+      rawName.toLowerCase().includes(q) ||
+      displayName.toLowerCase().includes(q) ||
       sanitizedCuisine.toLowerCase().includes(q) ||
       rid.toLowerCase() === q ||
       (trailingNum !== null &&
         (rid === `R${trailingNum.padStart(3, '0')}` ||
-          new RegExp(`\\b${trailingNum}$`).test(sanitizedName)));
+          new RegExp(`\\b${trailingNum}$`).test(rawName)));
 
     const rawDishes = dishesByRest.get(rid) ?? [];
     const mappedDishes = rawDishes.map((d) =>
@@ -254,7 +255,7 @@ export async function searchRestaurants(
       if (queryImpliesJain && (!d.jain_friendly || d.veg_type !== 'veg')) return false;
       if (input.max_eta_minutes !== undefined && d.eta_minutes > input.max_eta_minutes) return false;
       if (searchTerms.length > 0 && !restMatchesQuery) {
-        const hay = `${d.name} ${sanitizedCuisine} ${sanitizedName}`.toLowerCase();
+        const hay = `${d.name} ${sanitizedCuisine} ${rawName}`.toLowerCase();
         if (!searchTerms.some((t) => hay.includes(t))) return false;
       }
       return true;
@@ -286,7 +287,7 @@ export async function searchRestaurants(
     // Score: prioritize open restaurants, exact name match, higher rating, lower ETA
     let score = Number(r.rating) * 10 - eta_minutes * 0.25;
     if (Number(r.is_open) === 1) score += 25;
-    if (q && sanitizedName.toLowerCase().includes(q)) score += 40;
+    if (q && (rawName.toLowerCase().includes(q) || displayName.toLowerCase().includes(q))) score += 40;
     if (q && rid.toLowerCase() === q) score += 60;
     if (trailingNum && rid === `R${trailingNum.padStart(3, '0')}`) score += 35;
     if (q && matchingSafeDishes.some((d) => d.name.toLowerCase().includes(q))) score += 25;
@@ -300,7 +301,7 @@ export async function searchRestaurants(
       score,
       dto: {
         id: rid,
-        name: sanitizedName,
+        name: displayName,
         city: String(r.city),
         cuisine: sanitizedCuisine,
         description: descSan.text,
@@ -397,7 +398,7 @@ export async function getMenu(
   return {
     restaurant: {
       id: rid,
-      name: sanitizeVendorShort(String(r.name), 96),
+      name: formatRestaurantName(String(r.name), 96),
       city: String(r.city),
       cuisine: sanitizeVendorShort(String(r.cuisine), 48),
       description: descSan.text,
@@ -526,7 +527,7 @@ async function loadCartWithExecutor(exec: DbAdapter | DbTransaction, user: AuthU
 
   return {
     restaurant_id,
-    restaurant_name: cartRow.r_name ? sanitizeVendorShort(String(cartRow.r_name), 96) : null,
+    restaurant_name: cartRow.r_name ? formatRestaurantName(String(cartRow.r_name), 96) : null,
     restaurant_is_open,
     restaurant_city: cartRow.r_city ? String(cartRow.r_city) : null,
     version: Number(cartRow.version ?? 1),
@@ -598,7 +599,7 @@ export async function addToCart(user: AuthUser, input: AddToCartInput): Promise<
     const d = dRes.rows[0] as unknown as Record<string, unknown>;
     const restaurantId = String(d.restaurant_id);
     const dishName = sanitizeVendorShort(String(d.name), 100);
-    const restaurantName = sanitizeVendorShort(String(d.r_name), 96);
+    const restaurantName = formatRestaurantName(String(d.r_name), 96);
 
     // Ensure cart row exists
     const now = Date.now();
@@ -1260,7 +1261,7 @@ async function loadOrderDTO(exec: DbAdapter | DbTransaction, orderId: string, us
     id: String(o.id),
     user_id: String(o.user_id),
     restaurant_id: String(o.restaurant_id),
-    restaurant_name: sanitizeVendorShort(String(o.r_name), 96),
+    restaurant_name: formatRestaurantName(String(o.r_name), 96),
     confirmation_id: String(o.confirmation_id),
     status,
     delivery_address: String(o.delivery_address),
@@ -1422,7 +1423,7 @@ export async function getUserUsualOrders(user: AuthUser): Promise<
   });
   return res.rows.map((r) => ({
     restaurant_id: String(r.restaurant_id),
-    restaurant_name: sanitizeVendorShort(String(r.r_name), 96),
+    restaurant_name: formatRestaurantName(String(r.r_name), 96),
     dish_id: String(r.dish_id),
     dish_name: sanitizeVendorShort(String(r.dish_name), 100),
     times_ordered: Number(r.cnt),

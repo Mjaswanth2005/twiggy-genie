@@ -186,7 +186,7 @@ function getTimeOfDayGreeting(city?: string, diet?: string): { label: string; ch
     label: 'Dinner sorted',
     chips: [
       'Order something spicy under ₹300 in 30 min, no peanuts',
-      'Order from Spice House 7, whatever they recommend',
+      'Order from Spice House, whatever they recommend',
       hasBiryani ? 'Order 10 paneer biryanis for the office' : 'Order 10 paneer butter masalas for the office',
     ],
   };

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { addToCart, clearCart } from './commerce';
 import { getDb } from './db';
 import { canonicalizeAllergens, canonicalizeAllergensStrict, evaluateDishSafety, normalizeDiet } from './guardrails';
-import { sanitizeVendorShort } from './sanitize';
+import { formatRestaurantName, sanitizeVendorShort } from './sanitize';
 import { AllergenSlug, AuthUser, CartDTO, Diet, DomainError, MAX_DISH_QUANTITY, VegType } from './types';
 
 const GROUP_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -119,7 +119,7 @@ export async function getGroupOrder(codeRaw: string): Promise<GroupOrderDTO> {
     code: String(g.code),
     host_user_id: String(g.host_user_id),
     restaurant_id: String(g.restaurant_id),
-    restaurant_name: sanitizeVendorShort(String(g.r_name), 96),
+    restaurant_name: formatRestaurantName(String(g.r_name), 96),
     restaurant_city: String(g.r_city),
     restaurant_is_open: Number(g.r_open) === 1,
     title: String(g.title),

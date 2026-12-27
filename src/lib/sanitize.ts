@@ -69,3 +69,14 @@ export function sanitizeVendorText(raw: string | null | undefined, maxLen = 280)
 export function sanitizeVendorShort(raw: string | null | undefined, maxLen = 96): string {
   return sanitizeVendorText(raw, maxLen).text;
 }
+
+/**
+ * Formats a vendor restaurant name safely and strips synthetic trailing catalog numbers
+ * (e.g. "Spice House 94" -> "Spice House") for clean UI and assistant display.
+ */
+export function formatRestaurantName(raw: string | null | undefined, maxLen = 96): string {
+  const sanitized = sanitizeVendorShort(raw, maxLen);
+  if (!sanitized) return '';
+  const stripped = sanitized.replace(/\s+\d+$/, '').trim();
+  return stripped || sanitized;
+}

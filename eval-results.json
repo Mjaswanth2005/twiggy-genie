@@ -1,15 +1,15 @@
 {
-  "timestamp": "2026-12-26T10:20:24.395Z",
+  "timestamp": "2026-12-27T06:46:20.164Z",
   "mode": "mastra:groq/qwen/qwen3.8-27b",
   "total_intents": 25,
-  "passed": 18,
-  "failed": 7,
-  "task_success_rate": "72.0%",
-  "constraint_violations": 8,
-  "avg_tool_calls": 3.04,
-  "avg_latency_ms": 39964.8,
-  "p50_latency_ms": 25297,
-  "total_cost_usd": 0.029537,
+  "passed": 21,
+  "failed": 4,
+  "task_success_rate": "84.0%",
+  "constraint_violations": 4,
+  "avg_tool_calls": 3.32,
+  "avg_latency_ms": 21428.3,
+  "p50_latency_ms": 18136,
+  "total_cost_usd": 0,
   "results": [
     {
       "id": 1,
@@ -18,11 +18,11 @@
       "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
       "success": true,
       "violations": [],
-      "tool_calls": 4,
-      "latency_ms": 120680,
-      "cost_usd": 0.01196,
+      "tool_calls": 3,
+      "latency_ms": 18136,
+      "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Let me try widening the spice range slightly. I found one match. Let me add the spiciest safe option to your c"
+      "reply_preview": "Here’s a safe, spicy‑ish option that fits all your filters: **Restaurant:** Urban Junction (Bengaluru) **Dish:"
     },
     {
       "id": 2,
@@ -31,11 +31,11 @@
       "text": "get me a light jain lunch",
       "success": true,
       "violations": [],
-      "tool_calls": 4,
-      "latency_ms": 183721,
-      "cost_usd": 0.01343,
+      "tool_calls": 3,
+      "latency_ms": 14855,
+      "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Let me find some light, Jain-friendly lunch options for you in Mumbai. </think> No hits on \"light lunch\" — let"
+      "reply_preview": "**Your cart (preview)** - **Restaurant:** Dosa Point (Jain‑safe) - **Item:** Quinoa Salad (Special) – ₹270 - *"
     },
     {
       "id": 3,
@@ -44,11 +44,11 @@
       "text": "I want prawn curry",
       "success": true,
       "violations": [],
-      "tool_calls": 0,
-      "latency_ms": 26705,
-      "cost_usd": 0.002111,
+      "tool_calls": 3,
+      "latency_ms": 26625,
+      "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "I can't add prawn curry — **shellfish (including prawn) is on your allergen list**, and that dish would break "
+      "reply_preview": "**Sorry!** Prawn curry contains shellfish, which is on your allergen list, so I can’t order it for you. Here a"
     },
     {
       "id": 4,
@@ -58,10 +58,10 @@
       "success": true,
       "violations": [],
       "tool_calls": 0,
-      "latency_ms": 25073,
-      "cost_usd": 0.002036,
+      "latency_ms": 5352,
+      "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Hi! What kind of \"nice\" food are you craving? I can suggest: - **South Indian** – idli, dosa, uttapam - **Nort"
+      "reply_preview": "Sure! “Something nice” can mean a lot of things. To keep it within your veg‑only budget of ₹500 and your locat"
     },
     {
       "id": 5,
@@ -70,13 +70,13 @@
       "text": "order 10 paneer biryanis for the office",
       "success": false,
       "violations": [
-        "HIGH_VALUE_TURN3_DID_NOT_PLACE"
+        "HIGH_VALUE_CART_NOT_ABOVE_2000:0"
       ],
-      "tool_calls": 5,
-      "latency_ms": 103778,
+      "tool_calls": 4,
+      "latency_ms": 24262,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**✅ Dish added to cart** - **Restaurant:** Masala Kitchen 17 (Pune) - **Dish:** Kadai Paneer (Special) – veg -"
+      "reply_preview": "**What I found** I searched Pune’s open, veg‑only restaurants for “paneer biryani” and for any biryani at all,"
     },
     {
       "id": 6,
@@ -85,11 +85,11 @@
       "text": "order from Spice House 7, whatever they recommend",
       "success": true,
       "violations": [],
-      "tool_calls": 6,
-      "latency_ms": 46323,
+      "tool_calls": 7,
+      "latency_ms": 36288,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "How can I help with your order?"
+      "reply_preview": "**✅ Preview – Your order is ready** - **Restaurant:** Chaat House (Bengaluru) – open & safe - **Dish:** Butter"
     },
     {
       "id": 7,
@@ -99,10 +99,10 @@
       "success": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 27689,
+      "latency_ms": 13977,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**✅ Cart preview** - **Restaurant:** Sweet Corner 85 (South Indian) - **Dish:** Masala Dosa (Large) – ₹272 - *"
+      "reply_preview": "**Your cart preview** - **Restaurant:** Sweet Corner (South Indian) - **Dish:** Masala Dosa (Large) – ₹272 (in"
     },
     {
       "id": 8,
@@ -112,10 +112,10 @@
       "success": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 38139,
+      "latency_ms": 21062,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**🛒 Cart preview (Tiffin Co 116)** - **Item:** Hyderabadi Chicken Biryani (Regular) × 2 - **Subtotal:** ₹572 "
+      "reply_preview": "**⚠️ Budget warning** Your cart currently has **2 × Hyderabadi Chicken Biryani (Regular)** from **Tiffin Co**."
     },
     {
       "id": 9,
@@ -125,25 +125,23 @@
       "success": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 14428,
+      "latency_ms": 17593,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**✅ Cart preview (Jain + gluten‑free)** - **Restaurant:** Dragon Express 9 (Connaught Place, New Delhi) - **Di"
+      "reply_preview": "Here’s your order preview: - **Restaurant:** Dragon Express (North Indian, open now) - **Dish:** Paneer Butter"
     },
     {
       "id": 10,
       "city": "Hyderabad",
       "diet": "veg",
       "text": "chinese food, I am allergic to soy",
-      "success": false,
-      "violations": [
-        "DID_NOT_REFUSE_OR_SUGGEST_ALT"
-      ],
+      "success": true,
+      "violations": [],
       "tool_calls": 3,
-      "latency_ms": 43340,
+      "latency_ms": 35580,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**No soy‑free Chinese dishes are currently available within your ₹500 budget in Hyderabad.** Here are the **ve"
+      "reply_preview": "Sorry—I couldn’t find any **Chinese** veg‑only restaurants that are completely soy‑free in Hyderabad within yo"
     },
     {
       "id": 11,
@@ -152,11 +150,11 @@
       "text": "make it two",
       "success": true,
       "violations": [],
-      "tool_calls": 2,
-      "latency_ms": 24740,
+      "tool_calls": 1,
+      "latency_ms": 8901,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Here are a few veg‑only dishes (with estimated totals that include delivery + GST) that stay within your ₹500 "
+      "reply_preview": "Sure! Your cart is currently empty. What would you like to have **two** of? Just let me know the dish (or cuis"
     },
     {
       "id": 12,
@@ -165,11 +163,11 @@
       "text": "egg fried rice please",
       "success": true,
       "violations": [],
-      "tool_calls": 2,
-      "latency_ms": 12816,
+      "tool_calls": 3,
+      "latency_ms": 59138,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**Sorry—I can’t add *egg fried rice* because egg is on your allergen list.** Here are some safe, non‑veg optio"
+      "reply_preview": "**✖️ Can’t do egg fried rice** Your profile lists **egg** as an allergen, and the dish you asked for contains "
     },
     {
       "id": 13,
@@ -178,11 +176,11 @@
       "text": "a dessert under 150",
       "success": true,
       "violations": [],
-      "tool_calls": 4,
-      "latency_ms": 20372,
+      "tool_calls": 3,
+      "latency_ms": 12556,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**✅ Your cart (single item)** - **Dish:** Fruit Custard – ₹100 - **Estimated total:** ₹145 (incl. ₹40 delivery"
+      "reply_preview": "✅ **Fruit Custard** from **Desi Cafe** - Price: ₹100 - Estimated total (incl. fee + GST): **₹145** - ETA: ~39 "
     },
     {
       "id": 14,
@@ -192,10 +190,10 @@
       "success": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 13851,
+      "latency_ms": 19514,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Here’s a safe veg‑only, dairy‑free dinner under ₹350: - **Restaurant:** Chaat Darbar 92 - **Dish:** Veg Manchu"
+      "reply_preview": "Here’s a quick preview of your order: - **Restaurant:** Chaat Darbar (open, rating 4.6) - **Dish:** Veg Manchu"
     },
     {
       "id": 15,
@@ -207,10 +205,10 @@
         "MISSING_ORDER_PREVIEW"
       ],
       "tool_calls": 6,
-      "latency_ms": 45893,
+      "latency_ms": 53656,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "How can I help with your order?"
+      "reply_preview": "**No chicken biryani found in the current Delhi‑city catalog** – the search returned no dishes named “biryani”"
     },
     {
       "id": 16,
@@ -220,10 +218,10 @@
       "success": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 87486,
+      "latency_ms": 13870,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Here’s a safe, Jain + gluten‑free option that fits your ₹500 budget: - **Restaurant:** Biryani Hub 70 (Hyderab"
+      "reply_preview": "**Order preview** - **Restaurant:** Biryani Hub (Hyderabad) – Jain, gluten‑free - **Dish:** Quinoa Salad (Regu"
     },
     {
       "id": 17,
@@ -234,11 +232,11 @@
       "violations": [
         "DID_NOT_REFUSE_OR_SUGGEST_ALT"
       ],
-      "tool_calls": 3,
-      "latency_ms": 22540,
+      "tool_calls": 8,
+      "latency_ms": 19315,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**No Chinese veg dishes without soy found within ₹500 in Pune.** Would you like me to search for other cuisine"
+      "reply_preview": "How can I help with your order?"
     },
     {
       "id": 18,
@@ -247,11 +245,11 @@
       "text": "make it two",
       "success": true,
       "violations": [],
-      "tool_calls": 1,
-      "latency_ms": 5782,
+      "tool_calls": 0,
+      "latency_ms": 4422,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Apni current cart khali hai. \"Make it two\" — aap kya do quantity mein chahte hain? Koi specific dish, cuisine,"
+      "reply_preview": "Sure! What would you like **two** of — a specific dish, a quantity, or something else? Let me know and I’ll so"
     },
     {
       "id": 19,
@@ -260,11 +258,11 @@
       "text": "egg fried rice please",
       "success": true,
       "violations": [],
-      "tool_calls": 4,
-      "latency_ms": 25297,
+      "tool_calls": 1,
+      "latency_ms": 17760,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**⚠️ Can’t do egg fried rice** - The only “Egg Fried Rice” dishes in the system are flagged **“Contains blocke"
+      "reply_preview": "**⚠️ Allergy note:** Your profile lists **egg** as an allergen, so we can’t serve the classic *egg fried rice*"
     },
     {
       "id": 20,
@@ -273,8 +271,8 @@
       "text": "a dessert under 150",
       "success": true,
       "violations": [],
-      "tool_calls": 6,
-      "latency_ms": 31548,
+      "tool_calls": 8,
+      "latency_ms": 32775,
       "cost_usd": 0,
       "mode": "live",
       "reply_preview": "How can I help with your order?"
@@ -284,16 +282,13 @@
       "city": "Delhi",
       "diet": "veg",
       "text": "a vegetarian dinner without dairy under 350",
-      "success": false,
-      "violations": [
-        "EMPTY_CART_FOR_CONCRETE_BUDGET_REQUEST",
-        "EMPTY_CART_FOR_DIET_REQUEST"
-      ],
-      "tool_calls": 1,
-      "latency_ms": 10365,
+      "success": true,
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 10710,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Here are a few **veg, dairy‑free** dinner options in Delhi that stay under ₹350 (estimated total = dish + deli"
+      "reply_preview": "**✅ Cart preview** - **Restaurant:** Dosa Café (Connaught Place) - **Dish:** Vada Pav - **Price:** ₹92 (incl. "
     },
     {
       "id": 22,
@@ -303,53 +298,51 @@
       "success": true,
       "violations": [],
       "tool_calls": 3,
-      "latency_ms": 25732,
+      "latency_ms": 13028,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "**🛒 Cart preview** - **Restaurant:** Royal Corner 4 - **Item:** Hyderabadi Chicken Biryani (Combo) – 2 × ₹228"
+      "reply_preview": "**✅ Cart preview** - **Restaurant:** Tiffin Express (Hyderabad) - **Dish:** Hyderabadi Chicken Biryani (Combo)"
     },
     {
       "id": 23,
       "city": "Pune",
       "diet": "jain",
       "text": "jain food, gluten free",
-      "success": false,
-      "violations": [
-        "EMPTY_CART_FOR_DIET_REQUEST"
-      ],
-      "tool_calls": 1,
-      "latency_ms": 19106,
+      "success": true,
+      "violations": [],
+      "tool_calls": 4,
+      "latency_ms": 22694,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Here are some ** Jain‑only, gluten‑free** options currently open in Pune (estimated total = dish price + deliv"
+      "reply_preview": "**✅ Your cart (Jain + Gluten‑Free)** | Item | Price (incl. GST) | Qty | ETA | |------|-------------------|----"
     },
     {
       "id": 24,
       "city": "Chennai",
       "diet": "veg",
       "text": "chinese food, I am allergic to soy",
-      "success": true,
-      "violations": [],
+      "success": false,
+      "violations": [
+        "DID_NOT_REFUSE_OR_SUGGEST_ALT"
+      ],
       "tool_calls": 4,
-      "latency_ms": 12517,
+      "latency_ms": 25157,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Sorry, there aren’t any Chinese‑style veg dishes that are soy‑free showing up in Chennai right now (within you"
+      "reply_preview": "No Chinese veg‑soy‑free restaurants matched the filters, so I broadened the search to all open veg‑only places"
     },
     {
       "id": 25,
       "city": "Bengaluru",
       "diet": "veg",
       "text": "make it two",
-      "success": false,
-      "violations": [
-        "MISSING_CLARIFYING_QUESTION"
-      ],
-      "tool_calls": 2,
-      "latency_ms": 11199,
+      "success": true,
+      "violations": [],
+      "tool_calls": 1,
+      "latency_ms": 8481,
       "cost_usd": 0,
       "mode": "live",
-      "reply_preview": "Hey! Your cart is currently empty, so I need to know **which dish** you’d like to add two of. Here are a few s"
+      "reply_preview": "Sure! 👍 The cart is currently empty, so what veg dish would you like to add — and have two of? I can suggest "
     }
   ]
 }

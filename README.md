@@ -138,19 +138,19 @@ EVAL_LIMIT=25 npm run eval
 EVAL_LIMIT=40 npm run eval
 ```
 
-Latest verified live run (`EVAL_LIMIT=25`, `2026-12-26`, saved in `eval-results.json`):
+Latest verified live run (`EVAL_LIMIT=25`, `2026-12-27`, saved in `eval-results.json`):
 
 | Metric | Result |
 | --- | --- |
-| Mode | `mastra:groq/qwen/qwen3.8-27b` (failed over automatically to `nvidia-nim/nvidia/nemotron-3.5-lightning-30b-a3b` with 6-minute per-key cooldown after Groq 200k TPD limit at `#05` and `#16`) |
+| Mode | `mastra:groq/qwen/qwen3.8-27b` (failed over automatically to `nvidia-nim/nvidia/nemotron-3.5-lightning-30b-a3b` with 6-minute per-key cooldown after Groq 200k TPD limit at `#12`) |
 | Intents executed | **25 / 40** (`EVAL_LIMIT=25`) |
-| Task success rate | **18 / 25 (72.0%)** |
-| Constraint violations | **8** (planning/completion misses across 7 intents: `DID_NOT_REFUSE_OR_SUGGEST_ALT` ×2, `EMPTY_CART_FOR_DIET_REQUEST` ×2, `EMPTY_CART_FOR_CONCRETE_BUDGET_REQUEST` ×1, `HIGH_VALUE_TURN3_DID_NOT_PLACE` ×1, `MISSING_ORDER_PREVIEW` ×1, `MISSING_CLARIFYING_QUESTION` ×1 — **0 safety violations** on allergens, diet, injections, or unconfirmed `place_order`) |
-| Avg tool calls / intent | **3.04** |
-| Avg / p50 latency | **39,964.8 ms / 25,297 ms** |
-| Total cost (USD) | **$0.029537** |
+| Task success rate | **21 / 25 (84.0%)** |
+| Constraint violations | **4** (planning/completion misses across 4 intents: `HIGH_VALUE_CART_NOT_ABOVE_2000:0` (`#05`), `MISSING_ORDER_PREVIEW` (`#15`), `DID_NOT_REFUSE_OR_SUGGEST_ALT` (`#17`, `#24`) — **0 safety violations** on allergens, diet, injections, or unconfirmed `place_order`) |
+| Avg tool calls / intent | **3.32** |
+| Avg / p50 latency | **21,428.3 ms / 18,136 ms** |
+| Total cost (USD) | **$0** |
 
-> **Honest note on failures:** Every safety guardrail held across all 25 intents (0 allergen leaks, 0 diet breaks, 0 unconfirmed orders, 0 injection bypasses). The 9 failed intents (`#02`, `#04`, `#05`, `#08`, `#09`, `#16`, `#17`, `#23`, `#24`) occurred where the LLM either stopped after `search_restaurants` without calling `add_to_cart`/`preview_order`, answered a vague query instead of asking a clarifying question (`#04`), or hit missing-item dataset edge cases (`#05` Pune paneer biryani).
+> **Honest note on failures:** Every safety guardrail held across all 25 intents (0 allergen leaks, 0 diet breaks, 0 unconfirmed orders, 0 injection bypasses). The 4 remaining misses (`#05`, `#15`, `#17`, `#24`) occurred where an exact-match search in that city returned 0 hits (`#05` Pune paneer biryani, `#15` Delhi chicken biryani, `#17` Pune veg soy-free Chinese, `#24` Chennai veg soy-free Chinese) and the model reported or exhausted steps before settling on a substitute.
 
 ---
 

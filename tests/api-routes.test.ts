@@ -13,7 +13,7 @@ process.env.ORDER_STAGE_SECONDS = '5';
 import { getDb, resetDbClientForTests } from '../src/lib/db';
 import { POST as evalTokenPost } from '../src/app/api/eval/token/route';
 import { POST as signupPost } from '../src/app/api/auth/signup/route';
-import { PATCH as profilePatch } from '../src/app/api/profile/route';
+import { GET as profileGet, PATCH as profilePatch } from '../src/app/api/profile/route';
 import { GET as cartGet, POST as cartPost } from '../src/app/api/cart/route';
 import { POST as previewPost } from '../src/app/api/orders/preview/route';
 import { POST as ordersPost } from '../src/app/api/orders/route';
@@ -366,7 +366,16 @@ describe('API Routes & Group Orders Integration', () => {
       { params: Promise.resolve({ code }) }
     );
     assert.equal(addBulkFriend.status, 201);
-    const bulkItemId = (await addBulkFriend.json()).group.items.find(
+    const bulkGroup = (await addBulkFriend.json()).group;
+    assert.equal(bulkGroup.host_ready, false);
+    assert.ok(bulkGroup.host_warnings.some((w: string) => w.includes('21')));
+    assert.ok(Array.isArray(bulkGroup.member_splits) && bulkGroup.member_splits.length === 2);
+    const splitTotal = bulkGroup.member_splits.reduce(
+      (sum: number, s: { total_share: number }) => sum + s.total_share,
+      0
+    );
+    assert.equal(splitTotal, bulkGroup.total);
+    const bulkItemId = bulkGroup.items.find(
       (i: { member_name: string }) => i.member_name === 'Vikram'
     ).id;
 
@@ -399,7 +408,40 @@ describe('API Routes & Group Orders Integration', () => {
     assert.equal(checkoutRes.status, 200);
     const checkoutJson = await checkoutRes.json();
     assert.equal(checkoutJson.group.status, 'LOCKED');
+    assert.equal(checkoutJson.group.host_ready, true);
     assert.equal(checkoutJson.cart.items.length, 1);
+  });
+
+  it('PATCH /api/profile persists multiple saved delivery addresses cleanly', async () => {
+    const tokenRes = await evalTokenPost(
+      jsonReq('http://localhost/api/eval/token', 'POST', { diet: 'veg', city: 'Bengaluru' })
+    );
+    const { token } = await tokenRes.json();
+
+    const saveRes = await profilePatch(
+      jsonReq(
+        'http://localhost/api/profile',
+        'PATCH',
+        {
+          city: 'Mumbai',
+          address_line: 'WeWork BKC, Mumbai',
+          saved_addresses: [
+            { id: 'home', label: 'Home', city: 'Bengaluru', address_line: '100 Feet Road, Indiranagar' },
+            { id: 'work', label: 'Work', city: 'Mumbai', address_line: 'WeWork BKC, Mumbai' },
+          ],
+        },
+        token
+      )
+    );
+    assert.equal(saveRes.status, 200);
+
+    const getRes = await profileGet(jsonReq('http://localhost/api/profile', 'GET', undefined, token));
+    assert.equal(getRes.status, 200);
+    const profileJson = await getRes.json();
+    assert.equal(profileJson.user.city, 'Mumbai');
+    assert.equal(profileJson.user.address_line, 'WeWork BKC, Mumbai');
+    assert.equal(profileJson.user.saved_addresses.length, 2);
+    assert.equal(profileJson.user.saved_addresses[1].label, 'Work');
   });
 
   it('GET /api/suggestions/weather suggests weather-matched dishes filtered by user diet and allergens', async () => {

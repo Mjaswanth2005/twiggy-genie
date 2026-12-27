@@ -506,19 +506,94 @@ export default function GroupOrderPage() {
                   </div>
                 )}
 
-                <div className="rounded-xl bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)] p-3.5 flex items-center justify-between">
-                  <span className="font-semibold text-[13px] text-[var(--tg-text-muted)]">
-                    Group Subtotal
-                  </span>
-                  <span className="font-mono font-extrabold text-[18px] text-[var(--tg-text)]">
-                    ₹{group.subtotal}
-                  </span>
+                <div className="rounded-xl bg-[var(--tg-surface-subtle)] border border-[var(--tg-border)] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-[12px] text-[var(--tg-text-muted)]">
+                    <span>Items Subtotal</span>
+                    <span className="font-mono font-semibold text-[var(--tg-text)]">₹{group.subtotal}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[12px] text-[var(--tg-text-muted)]">
+                    <span>Delivery {group.subtotal >= 499 ? '(Free ≥ ₹499)' : ''}</span>
+                    <span className="font-mono font-semibold text-[var(--tg-text)]">₹{group.delivery_fee}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[12px] text-[var(--tg-text-muted)]">
+                    <span>GST (5%)</span>
+                    <span className="font-mono font-semibold text-[var(--tg-text)]">₹{group.gst}</span>
+                  </div>
+                  <div className="pt-2 border-t border-[var(--tg-border)] flex items-center justify-between">
+                    <span className="font-semibold text-[13px] text-[var(--tg-text)]">Estimated Total</span>
+                    <span className="font-mono font-extrabold text-[18px] text-[var(--tg-text)]">
+                      ₹{group.total}
+                    </span>
+                  </div>
                 </div>
+
+                {group.member_splits.length > 0 && (
+                  <div className="rounded-xl border border-[var(--tg-border)] bg-[var(--tg-surface-elevated)] p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11.5px] font-mono font-bold uppercase tracking-wide text-[var(--tg-text-muted)]">
+                        Per-Person Bill Split
+                      </span>
+                      <span className="text-[10.5px] font-mono text-[var(--tg-text-soft)]">
+                        incl. fee & GST
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {group.member_splits.map((ms) => (
+                        <div
+                          key={ms.member_name}
+                          className="flex items-center justify-between gap-2 text-[12.5px] py-1 border-b last:border-b-0 border-[var(--tg-border)]"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-[var(--tg-text)]">{ms.member_name}</span>
+                            <span className="text-[11px] font-mono text-[var(--tg-text-soft)] ml-1.5">
+                              ({ms.item_count} item{ms.item_count > 1 ? 's' : ''} · ₹{ms.subtotal} + ₹
+                              {ms.delivery_share + ms.gst_share} fee/GST)
+                            </span>
+                          </div>
+                          <span className="font-mono font-bold text-[var(--tg-accent)] shrink-0">
+                            ₹{ms.total_share}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {group.items.length > 0 && (
+                  <div
+                    className={`rounded-xl border p-3 text-[12px] ${
+                      group.host_ready
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      {group.host_ready ? (
+                        <>
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>Host Safety Pre-Check Passed — ready for checkout</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldAlert className="w-4 h-4 shrink-0" />
+                          <span>Host Checkout Blocked Until Resolved:</span>
+                        </>
+                      )}
+                    </div>
+                    {!group.host_ready && (
+                      <ul className="mt-1.5 space-y-0.5 pl-5 list-disc text-[11.5px]">
+                        {group.host_warnings.map((w, idx) => (
+                          <li key={idx}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
 
                 {group.items.length > 0 && group.status === 'OPEN' && (
                   <button
                     type="button"
-                    disabled={checkingOut}
+                    disabled={checkingOut || !group.host_ready}
                     onClick={handleHostCheckout}
                     className="w-full py-2.5 rounded-xl bg-[var(--tg-accent)] hover:bg-[var(--tg-accent-hover)] text-white font-bold text-[13.5px] transition-colors disabled:opacity-50 cursor-pointer"
                   >

@@ -56,6 +56,13 @@ export const CITY_CENTERS: Record<SupportedCity, { lat: number; lng: number; def
   Pune: { lat: 18.5204, lng: 73.8567, defaultAddress: 'FC Road, Shivajinagar, Pune' },
 };
 
+export interface SavedAddress {
+  id: string;
+  label: string;
+  city: SupportedCity;
+  address_line: string;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -67,6 +74,7 @@ export interface AuthUser {
   diet: Diet;
   allergens: AllergenSlug[];
   default_budget: number;
+  saved_addresses?: SavedAddress[];
   is_eval: boolean;
   created_at: number;
 }
@@ -83,6 +91,7 @@ export interface PublicUser {
   allergens: AllergenSlug[];
   budget: number;
   default_budget: number;
+  saved_addresses?: SavedAddress[];
   is_eval: boolean;
 }
 
@@ -99,6 +108,9 @@ export function toPublicUser(u: AuthUser): PublicUser {
     allergens: u.allergens,
     budget: u.default_budget,
     default_budget: u.default_budget,
+    saved_addresses: u.saved_addresses ?? [
+      { id: 'addr_default', label: 'Primary', city: u.city, address_line: u.address_line },
+    ],
     is_eval: u.is_eval,
   };
 }

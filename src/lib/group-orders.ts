@@ -1,7 +1,14 @@
 import crypto from 'node:crypto';
 import { addToCart, clearCart } from './commerce';
 import { getDb } from './db';
-import { canonicalizeAllergens, canonicalizeAllergensStrict, evaluateDishSafety, normalizeDiet } from './guardrails';
+import {
+  canonicalizeAllergens,
+  canonicalizeAllergensStrict,
+  computePricing,
+  evaluateDishSafety,
+  haversineKm,
+  normalizeDiet,
+} from './guardrails';
 import { formatRestaurantName, sanitizeVendorShort } from './sanitize';
 import { AllergenSlug, AuthUser, CartDTO, Diet, DomainError, MAX_DISH_QUANTITY, VegType } from './types';
 
@@ -19,6 +26,15 @@ export interface GroupOrderItemDTO {
   line_total: number;
 }
 
+export interface GroupMemberSplitDTO {
+  member_name: string;
+  item_count: number;
+  subtotal: number;
+  delivery_share: number;
+  gst_share: number;
+  total_share: number;
+}
+
 export interface GroupOrderDTO {
   code: string;
   host_user_id: string;
@@ -32,7 +48,13 @@ export interface GroupOrderDTO {
   expires_at: number;
   items: GroupOrderItemDTO[];
   subtotal: number;
+  delivery_fee: number;
+  gst: number;
+  total: number;
   member_count: number;
+  member_splits: GroupMemberSplitDTO[];
+  host_ready: boolean;
+  host_warnings: string[];
 }
 
 function generateCode(): string {
@@ -75,9 +97,11 @@ export async function getGroupOrder(codeRaw: string): Promise<GroupOrderDTO> {
   const db = await getDb();
   const code = codeRaw.trim().toUpperCase();
   const gRes = await db.execute({
-    sql: `SELECT g.*, r.name as r_name, r.city as r_city, r.is_open as r_open
+    sql: `SELECT g.*, r.name as r_name, r.city as r_city, r.is_open as r_open, r.lat as r_lat, r.lng as r_lng,
+                 u.diet as host_diet, u.allergens_json as host_allergens_json, u.lat as host_lat, u.lng as host_lng
           FROM group_orders g
           JOIN restaurants r ON r.id = g.restaurant_id
+          LEFT JOIN users u ON u.id = g.host_user_id
           WHERE g.code = ?`,
     args: [code],
   });
@@ -113,7 +137,98 @@ export async function getGroupOrder(codeRaw: string): Promise<GroupOrderDTO> {
   });
 
   const subtotal = items.reduce((sum, i) => sum + i.line_total, 0);
+  const distanceKm =
+    g.host_lat != null && g.host_lng != null && g.r_lat != null && g.r_lng != null
+      ? haversineKm(Number(g.host_lat), Number(g.host_lng), Number(g.r_lat), Number(g.r_lng))
+      : 5;
+  const pricing = computePricing(subtotal, distanceKm);
   const members = new Set(items.map((i) => i.member_name.toLowerCase()));
+
+  // Compute proportional per-member bill split including delivery fee + GST
+  const byMember = new Map<string, { label: string; itemCount: number; subtotal: number }>();
+  for (const it of items) {
+    const key = it.member_name.toLowerCase();
+    const cur = byMember.get(key) ?? { label: it.member_name, itemCount: 0, subtotal: 0 };
+    cur.itemCount += it.quantity;
+    cur.subtotal += it.line_total;
+    byMember.set(key, cur);
+  }
+  const memberEntries = Array.from(byMember.values());
+  let remDelivery = pricing.delivery_fee;
+  let remGst = pricing.gst;
+  const member_splits: GroupMemberSplitDTO[] = memberEntries.map((m, idx) => {
+    const isLast = idx === memberEntries.length - 1;
+    const ratio = subtotal > 0 ? m.subtotal / subtotal : 0;
+    const delivery_share = isLast ? remDelivery : Math.round(pricing.delivery_fee * ratio);
+    const gst_share = isLast ? remGst : Math.round(pricing.gst * ratio);
+    remDelivery -= delivery_share;
+    remGst -= gst_share;
+    return {
+      member_name: m.label,
+      item_count: m.itemCount,
+      subtotal: m.subtotal,
+      delivery_share,
+      gst_share,
+      total_share: m.subtotal + delivery_share + gst_share,
+    };
+  });
+
+  // Live pre-checkout safety check against host's diet/allergens and 20-dish cap (without leaking host allergen names)
+  const host_warnings: string[] = [];
+  if (items.length > 0) {
+    if (Number(g.r_open) !== 1) {
+      host_warnings.push('Restaurant is currently closed and cannot accept group checkout.');
+    }
+    const qtyByDish = new Map<string, { name: string; qty: number }>();
+    for (const it of items) {
+      const cur = qtyByDish.get(it.dish_id) ?? { name: it.dish_name, qty: 0 };
+      cur.qty += it.quantity;
+      qtyByDish.set(it.dish_id, cur);
+    }
+    for (const [, info] of qtyByDish) {
+      if (info.qty > MAX_DISH_QUANTITY) {
+        host_warnings.push(
+          `Combined quantity for ${info.name} is ${info.qty} (max ${MAX_DISH_QUANTITY} per dish at checkout).`
+        );
+      }
+    }
+    if (g.host_diet) {
+      const hostDiet = String(g.host_diet) as Diet;
+      let hostAllergens: AllergenSlug[] = [];
+      try {
+        hostAllergens = canonicalizeAllergens(JSON.parse(String(g.host_allergens_json ?? '[]')));
+      } catch {
+        hostAllergens = [];
+      }
+      const dishIds = Array.from(qtyByDish.keys());
+      const placeholders = dishIds.map(() => '?').join(',');
+      const dishRows = await db.execute({
+        sql: `SELECT * FROM dishes WHERE id IN (${placeholders})`,
+        args: dishIds,
+      });
+      for (const rawD of dishRows.rows) {
+        const d = rawD as unknown as Record<string, unknown>;
+        const dName = sanitizeVendorShort(String(d.name), 100);
+        let dAllergens: AllergenSlug[] = [];
+        try {
+          dAllergens = canonicalizeAllergens(JSON.parse(String(d.allergens_json ?? '[]')));
+        } catch {
+          dAllergens = [];
+        }
+        const check = evaluateDishSafety(hostDiet, hostAllergens, {
+          name: dName,
+          veg_type: String(d.veg_type) as VegType,
+          jain_friendly: Number(d.jain_friendly) === 1,
+          allergens: dAllergens,
+        });
+        if (!check.is_safe) {
+          host_warnings.push(
+            `${dName} conflicts with host safety rules (${!check.diet_compatible ? 'diet' : 'allergen'}) — remove before host checkout.`
+          );
+        }
+      }
+    }
+  }
 
   return {
     code: String(g.code),
@@ -128,7 +243,13 @@ export async function getGroupOrder(codeRaw: string): Promise<GroupOrderDTO> {
     expires_at: Number(g.expires_at),
     items,
     subtotal,
+    delivery_fee: pricing.delivery_fee,
+    gst: pricing.gst,
+    total: pricing.total,
     member_count: members.size,
+    member_splits,
+    host_ready: host_warnings.length === 0,
+    host_warnings,
   };
 }
 

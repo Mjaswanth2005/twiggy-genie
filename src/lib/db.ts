@@ -269,6 +269,26 @@ export function resetDbClientForTests() {
   }
   adapterInstance = null;
   initPromise = null;
+  userAddressesEnsured = false;
+}
+
+let userAddressesEnsured = false;
+
+export async function ensureUserAddressesTable(db: DbAdapter): Promise<void> {
+  if (userAddressesEnsured) return;
+  const tsType = db.dialect === 'postgres' ? 'BIGINT' : 'INTEGER';
+  await db.execute(
+    `CREATE TABLE IF NOT EXISTS user_addresses (
+      id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      city TEXT NOT NULL,
+      address_line TEXT NOT NULL,
+      created_at ${tsType} NOT NULL,
+      PRIMARY KEY (user_id, id)
+    )`
+  );
+  userAddressesEnsured = true;
 }
 
 function buildSchemaStatements(dialect: 'postgres' | 'sqlite'): string[] {
@@ -441,6 +461,15 @@ function buildSchemaStatements(dialect: 'postgres' | 'sqlite'): string[] {
       unit_price INTEGER NOT NULL,
       quantity INTEGER NOT NULL CHECK (quantity > 0),
       created_at ${tsType} NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS user_addresses (
+      id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      city TEXT NOT NULL,
+      address_line TEXT NOT NULL,
+      created_at ${tsType} NOT NULL,
+      PRIMARY KEY (user_id, id)
     )`,
     `CREATE INDEX IF NOT EXISTS idx_group_items_code ON group_order_items(group_code, created_at ASC)`,
   ];

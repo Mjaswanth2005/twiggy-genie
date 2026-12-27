@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getDb } from './db';
+import { ensureUserAddressesTable, getDb } from './db';
 import { canonicalizeAllergens, canonicalizeAllergensStrict, normalizeDiet } from './guardrails';
 import {
   AllergenSlug,
@@ -9,6 +9,7 @@ import {
   Diet,
   DomainError,
   normalizeCity,
+  SavedAddress,
   SupportedCity,
 } from './types';
 
@@ -213,11 +214,45 @@ export async function createEvalUserAndToken(input: {
   return { user, token };
 }
 
+function fallbackSavedAddress(user: AuthUser): SavedAddress[] {
+  return [
+    {
+      id: 'addr_default',
+      label: 'Primary',
+      city: user.city,
+      address_line: user.address_line,
+    },
+  ];
+}
+
+async function attachSavedAddresses(user: AuthUser): Promise<AuthUser> {
+  try {
+    const db = await getDb();
+    await ensureUserAddressesTable(db);
+    const res = await db.execute({
+      sql: `SELECT id, label, city, address_line FROM user_addresses WHERE user_id = ? ORDER BY created_at ASC`,
+      args: [user.id],
+    });
+    if (res.rows.length === 0) {
+      return { ...user, saved_addresses: fallbackSavedAddress(user) };
+    }
+    const list: SavedAddress[] = res.rows.map((r) => ({
+      id: String(r.id),
+      label: String(r.label),
+      city: normalizeCity(String(r.city)),
+      address_line: String(r.address_line),
+    }));
+    return { ...user, saved_addresses: list };
+  } catch {
+    return { ...user, saved_addresses: fallbackSavedAddress(user) };
+  }
+}
+
 export async function getUserById(userId: string): Promise<AuthUser | null> {
   const db = await getDb();
   const res = await db.execute({ sql: `SELECT * FROM users WHERE id = ?`, args: [userId] });
   if (res.rows.length === 0) return null;
-  return mapUserRow(res.rows[0] as unknown as Record<string, unknown>);
+  return attachSavedAddresses(mapUserRow(res.rows[0] as unknown as Record<string, unknown>));
 }
 
 export async function updateUserProfile(
@@ -230,6 +265,7 @@ export async function updateUserProfile(
     allergens?: unknown;
     budget?: number;
     default_budget?: number;
+    saved_addresses?: Array<{ id?: unknown; label?: unknown; city?: unknown; address_line?: unknown }>;
   }
 ): Promise<AuthUser> {
   const db = await getDb();
@@ -265,6 +301,39 @@ export async function updateUserProfile(
       userId,
     ],
   });
+
+  if (Array.isArray(patch.saved_addresses)) {
+    await ensureUserAddressesTable(db);
+    const cleaned = patch.saved_addresses
+      .slice(0, 6)
+      .map((a, i) => ({
+        id:
+          typeof a?.id === 'string' && a.id.trim()
+            ? a.id.trim().slice(0, 32)
+            : `addr_${i + 1}`,
+        label:
+          typeof a?.label === 'string' && a.label.trim()
+            ? a.label.trim().slice(0, 32)
+            : i === 0
+              ? 'Home'
+              : `Address ${i + 1}`,
+        city: normalizeCity(typeof a?.city === 'string' ? a.city : city),
+        address_line:
+          typeof a?.address_line === 'string' ? a.address_line.trim().slice(0, 160) : '',
+      }))
+      .filter((a) => a.address_line.length > 0);
+
+    await db.execute({ sql: `DELETE FROM user_addresses WHERE user_id = ?`, args: [userId] });
+    const now = Date.now();
+    for (let i = 0; i < cleaned.length; i++) {
+      const addr = cleaned[i];
+      await db.execute({
+        sql: `INSERT INTO user_addresses (id, user_id, label, city, address_line, created_at)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [addr.id, userId, addr.label, addr.city, addr.address_line, now + i],
+      });
+    }
+  }
 
   const updated = await getUserById(userId);
   if (!updated) throw new DomainError('NOT_FOUND', 'User not found.', 404);
@@ -311,7 +380,7 @@ export async function getUserByToken(token: string | null): Promise<AuthUser | n
     args: [hashToken(token), now],
   });
   if (res.rows.length === 0) return null;
-  return mapUserRow(res.rows[0] as unknown as Record<string, unknown>);
+  return attachSavedAddresses(mapUserRow(res.rows[0] as unknown as Record<string, unknown>));
 }
 
 export async function requireAuth(req: Request): Promise<AuthUser> {

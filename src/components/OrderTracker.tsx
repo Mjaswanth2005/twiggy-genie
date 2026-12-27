@@ -10,6 +10,7 @@ import {
   FastForward,
   Ban,
   PackageCheck,
+  RotateCcw,
 } from 'lucide-react';
 import { ORDER_LIFECYCLE, OrderDTO, OrderStatus } from '@/lib/types';
 import { gsap, prefersReducedMotion, useGSAP } from '@/lib/gsap';
@@ -27,11 +28,13 @@ export function OrderTracker({
   initialOrder,
   token,
   onUpdate,
+  onReorder,
   compact = false,
 }: {
   initialOrder: OrderDTO;
   token: string | null;
   onUpdate?: (order: OrderDTO) => void;
+  onReorder?: (order: OrderDTO) => Promise<void> | void;
   compact?: boolean;
 }) {
   const [order, setOrder] = useState<OrderDTO>(initialOrder);
@@ -268,6 +271,26 @@ export function OrderTracker({
               title="Advance simulator stage"
             >
               <FastForward className="w-3 h-3" /> Next
+            </button>
+          )}
+          {(isCancelled || order.status === 'DELIVERED') && onReorder && (
+            <button
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await onReorder(order);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Reorder failed');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              disabled={busy}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--tg-accent-soft)] hover:bg-[var(--tg-accent)] hover:text-white text-[var(--tg-accent-text)] border border-[var(--tg-accent)]/30 disabled:opacity-50 cursor-pointer transition-colors"
+              title="Re-add dishes cleanly with current diet & allergen guardrails"
+            >
+              <RotateCcw className="w-3 h-3" /> Reorder
             </button>
           )}
           {order.can_cancel && (

@@ -242,11 +242,15 @@ export default function TwiggyGeniePage() {
     under300: boolean;
     fast30m: boolean;
     hideBlocked: boolean;
+    cuisine: string | null;
+    spice: 'mild' | 'medium' | 'spicy' | null;
   }>({
     openOnly: false,
     under300: false,
     fast30m: false,
     hideBlocked: false,
+    cuisine: null,
+    spice: null,
   });
   const [selectedRest, setSelectedRest] = useState<{ restaurant: RestaurantDTO; dishes: DishDTO[] } | null>(null);
   const [loadingMenu, setLoadingMenu] = useState(false);
@@ -510,6 +514,14 @@ export default function TwiggyGeniePage() {
     if (filters.openOnly) params.set('open_only', 'true');
     if (filters.under300) params.set('max_price', '300');
     if (filters.fast30m) params.set('max_eta_minutes', '30');
+    if (filters.cuisine) params.set('cuisine', filters.cuisine);
+    if (filters.spice === 'mild') params.set('max_spice', '2');
+    else if (filters.spice === 'medium') {
+      params.set('min_spice', '3');
+      params.set('max_spice', '3');
+    } else if (filters.spice === 'spicy') {
+      params.set('min_spice', '4');
+    }
     const res = await apiFetch(`/api/restaurants?${params.toString()}`, {}, activeToken);
     if (res.ok) {
       const json = await res.json();
@@ -1313,6 +1325,67 @@ export default function TwiggyGeniePage() {
     }
   }
 
+  async function handleReorder(ord: OrderDTO) {
+    if (!ord.items || ord.items.length === 0) return;
+    try {
+      let lastCart: CartDTO | null = null;
+      for (let i = 0; i < ord.items.length; i++) {
+        const item = ord.items[i];
+        const res = await apiFetch('/api/cart', {
+          method: 'POST',
+          body: JSON.stringify({
+            dish_id: item.dish_id,
+            quantity: Math.min(20, Math.max(1, item.quantity)),
+            action: 'add',
+            replace_restaurant: i === 0,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          showToast('err', `${json.code}: ${json.error}`);
+          if (lastCart) {
+            setCart(lastCart);
+            setRightTab('cart');
+          }
+          return;
+        }
+        lastCart = json.cart;
+      }
+      if (lastCart) {
+        setCart(lastCart);
+        setPreviewCard(null);
+        setHvChallenge(null);
+        setRightTab('cart');
+        showToast('ok', `Reordered ${ord.items.length} safe dish(es) from ${ord.restaurant_name}`);
+      }
+    } catch {
+      showToast('err', 'Network error during reorder.');
+    }
+  }
+
+  async function switchActiveAddress(addr: { city: string; address_line: string; label: string }) {
+    try {
+      const res = await apiFetch('/api/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ city: addr.city, address_line: addr.address_line }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast('err', json.error ?? 'Failed to switch address');
+        return;
+      }
+      setUser(json.user);
+      setPreviewCard(null);
+      setHvChallenge(null);
+      refreshUserData(token);
+      loadRestaurants(token, restQuery, exploreFilters);
+      loadWeatherSuggestions(token, weatherMode);
+      showToast('ok', `Delivery address set to ${addr.label} (${addr.city})`);
+    } catch {
+      showToast('err', 'Network error switching delivery address.');
+    }
+  }
+
   if (!authChecked) {
     return (
       <div className="min-h-screen bg-[var(--tg-bg)] flex items-center justify-center p-4">
@@ -1722,6 +1795,7 @@ export default function TwiggyGeniePage() {
                       initialOrder={m.order}
                       token={token}
                       compact
+                      onReorder={handleReorder}
                       onUpdate={(updated) =>
                         setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
                       }
@@ -2157,8 +2231,33 @@ export default function TwiggyGeniePage() {
                       </div>
                     </div>
 
-                    <div className="text-[11.5px] text-[var(--tg-text-muted)] px-1">
-                      📍 Locked delivery address: <strong className="text-[var(--tg-text)]">{cart.delivery_address}</strong>
+                    <div className="space-y-1.5 px-1">
+                      <div className="text-[11.5px] text-[var(--tg-text-muted)]">
+                        📍 Locked delivery address: <strong className="text-[var(--tg-text)]">{cart.delivery_address}</strong>
+                      </div>
+                      {user?.saved_addresses && user.saved_addresses.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[10.5px] font-mono text-[var(--tg-text-soft)] mr-1">Switch:</span>
+                          {user.saved_addresses.map((sa) => {
+                            const active =
+                              sa.address_line === user.address_line && sa.city === user.city;
+                            return (
+                              <button
+                                key={sa.id}
+                                type="button"
+                                onClick={() => switchActiveAddress(sa)}
+                                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-[var(--tg-accent)] text-white border-[var(--tg-accent)]'
+                                    : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)]'
+                                }`}
+                              >
+                                {sa.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     {!previewCard ? (
@@ -2378,11 +2477,23 @@ export default function TwiggyGeniePage() {
                           </button>
                         );
                       })}
-                      {(exploreFilters.openOnly || exploreFilters.under300 || exploreFilters.fast30m || restQuery.trim()) && (
+                      {(exploreFilters.openOnly ||
+                        exploreFilters.under300 ||
+                        exploreFilters.fast30m ||
+                        exploreFilters.cuisine ||
+                        exploreFilters.spice ||
+                        restQuery.trim()) && (
                         <button
                           type="button"
                           onClick={() => {
-                            const reset = { openOnly: false, under300: false, fast30m: false, hideBlocked: exploreFilters.hideBlocked };
+                            const reset = {
+                              openOnly: false,
+                              under300: false,
+                              fast30m: false,
+                              hideBlocked: exploreFilters.hideBlocked,
+                              cuisine: null,
+                              spice: null,
+                            };
                             setRestQuery('');
                             setExploreFilters(reset);
                             void loadRestaurants(token, '', reset);
@@ -2392,6 +2503,57 @@ export default function TwiggyGeniePage() {
                           Reset
                         </button>
                       )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          ['mild', 'Mild 1–2'],
+                          ['medium', 'Medium 3'],
+                          ['spicy', 'Spicy 4–5'],
+                        ] as const
+                      ).map(([spKey, spLabel]) => {
+                        const active = exploreFilters.spice === spKey;
+                        return (
+                          <button
+                            key={spKey}
+                            type="button"
+                            onClick={() => {
+                              const next = { ...exploreFilters, spice: active ? null : spKey };
+                              setExploreFilters(next);
+                              void loadRestaurants(token, restQuery, next);
+                            }}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-amber-600 text-white border-amber-600'
+                                : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-amber-500'
+                            }`}
+                          >
+                            {spLabel}
+                          </button>
+                        );
+                      })}
+                      {['South Indian', 'North Indian', 'Biryani', 'Chinese', 'Street Food', 'Healthy'].map((cui) => {
+                        const active = exploreFilters.cuisine === cui;
+                        return (
+                          <button
+                            key={cui}
+                            type="button"
+                            onClick={() => {
+                              const next = { ...exploreFilters, cuisine: active ? null : cui };
+                              setExploreFilters(next);
+                              void loadRestaurants(token, restQuery, next);
+                            }}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[var(--tg-dark-pill)] text-[var(--tg-dark-pill-text)] border-[var(--tg-dark-pill)]'
+                                : 'bg-[var(--tg-surface-subtle)] text-[var(--tg-text-muted)] border-[var(--tg-border)] hover:border-[var(--tg-accent)]'
+                            }`}
+                          >
+                            {cui}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {loadingMenu && <p className="text-[12px] text-[var(--tg-text-soft)]">Loading menu...</p>}
@@ -2469,6 +2631,7 @@ export default function TwiggyGeniePage() {
                       initialOrder={ord}
                       token={token}
                       compact
+                      onReorder={handleReorder}
                       onUpdate={(updated) =>
                         setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
                       }

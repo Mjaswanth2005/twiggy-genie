@@ -27,6 +27,7 @@ export async function PATCH(req: Request) {
       allergens: body.allergens,
       budget: body.budget !== undefined ? Number(body.budget) : undefined,
       default_budget: body.default_budget !== undefined ? Number(body.default_budget) : undefined,
+      saved_addresses: Array.isArray(body.saved_addresses) ? body.saved_addresses : undefined,
     });
     return NextResponse.json({ user: toPublicUser(updated) });
   } catch (err) {

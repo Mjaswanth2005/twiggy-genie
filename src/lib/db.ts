@@ -288,6 +288,9 @@ export async function ensureUserAddressesTable(db: DbAdapter): Promise<void> {
       PRIMARY KEY (user_id, id)
     )`
   );
+  if (db.dialect === 'postgres') {
+    await db.execute(`ALTER TABLE public.user_addresses ENABLE ROW LEVEL SECURITY`).catch(() => {});
+  }
   userAddressesEnsured = true;
 }
 
@@ -472,6 +475,9 @@ function buildSchemaStatements(dialect: 'postgres' | 'sqlite'): string[] {
       PRIMARY KEY (user_id, id)
     )`,
     `CREATE INDEX IF NOT EXISTS idx_group_items_code ON group_order_items(group_code, created_at ASC)`,
+    ...(dialect === 'postgres'
+      ? [`ALTER TABLE public.user_addresses ENABLE ROW LEVEL SECURITY`]
+      : []),
   ];
 }
 

@@ -115,8 +115,12 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 | G2 | Preference memory from past orders | ✅ Complete | Aggregates past non-cancelled orders into `"Your usual"` chip & LLM context |
 | G3 | Live order tracking pushed into chat (SSE) | ✅ Complete | `/api/orders/[id]/stream` pushes live stage updates to inline chat stepper + Orders drawer |
 | Bonus | Voice ordering (speech in & out), Hinglish, time-of-day chips | ✅ Complete | Web Speech API mic + read-aloud toggle, Hinglish NLU/replies, IST greeting chips |
-| Bonus | Group orders (shared link + per-member safety guardrails + host checkout) | ✅ Complete | `/api/group`, `/api/group/[code]`, `/api/group/[code]/items`, `/api/group/[code]/checkout`, and `/group/[code]` UI enforcing each friend's own diet & allergens |
+| Bonus | Group orders (shared link + per-member safety guardrails + host checkout) | ✅ Complete | `/api/group`, `/api/group/[code]`, `/api/group/[code]/items`, `/api/group/[code]/checkout`, and `/group/[code]` UI enforcing each friend's own diet & allergens, **per-person bill split** (proportional delivery + 5% GST), and **live host safety pre-check** (diet/allergen + 20-dish cap warnings) |
 | Bonus | Weather-based suggestions (diet & allergen filtered) | ✅ Complete | `/api/suggestions/weather` (Open-Meteo + rainy/hot/cool modes) surfacing hot rainy-day picks filtered strictly by user diet & allergens |
+| Bonus | One-click safe reorder | ✅ Complete | **Reorder** button on completed/cancelled orders re-adds items through `POST /api/cart`, re-checking current diet, allergen, and 20-dish cap guardrails |
+| Bonus | Spice & cuisine quick filters in Explore | ✅ Complete | `Mild 1–2`, `Medium 3`, `Spicy 4–5`, and cuisine (`South Indian`, `North Indian`, `Biryani`, `Chinese`, `Street Food`, `Healthy`) filter pills wired to `/api/restaurants` |
+| Bonus | Interactive MCP Guardrail Demo | ✅ Complete | **Run Live MCP Safety Check** inside `Connect MCP` runs real JSON-RPC calls over `/mcp` (`401` auth check, `8` typed schemas, `R007` injection stripping, `D0002` diet block, unpreviewed `place_order` rejection) |
+| Bonus | Multiple saved delivery addresses | ✅ Complete | Persistent `user_addresses` table (`Home` / `Work` / custom labels across cities), management in Safety Profile, and one-click address switching in Cart |
 
 ---
 
@@ -125,7 +129,7 @@ npm run dev                  # starts app + API + /mcp on http://localhost:3000
 ### Automated Tests
 ```bash
 npx tsc --noEmit   # TypeScript strict check
-npm test           # 16/16 unit, guardrail, weather, Group Orders, & API route tests
+npm test           # 17/17 unit, guardrail, weather, Group Orders, saved addresses, & API route tests
 npm run test:mcp   # Real @modelcontextprotocol/sdk HTTP client test against live /mcp
 npm run test:stress # 20 parallel users, 10x place_order race, 8x /mcp isolation
 ```
